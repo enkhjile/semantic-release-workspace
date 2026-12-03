@@ -68,6 +68,13 @@ test('tag-only packages are versioned and tagged on the prepared commit without 
   expect(result.ok, result.logs).toBe(true);
   expect(service.state().uploads).toEqual(['cargo:deploy-lib@1.1.0']);
   expect(service.state().cargo['deploy-server']).toBeUndefined();
+  // Tag-only packages are tagged once, after every upload.
+  const published = result.logs.indexOf('Published cargo:deploy-lib@1.1.0.');
+  const tagged = result.logs.indexOf(
+    'Tagged cargo:deploy-server@1.1.0 without publishing.',
+  );
+  expect(published).toBeGreaterThan(-1);
+  expect(tagged).toBeGreaterThan(published);
 
   const tags = repo.tags();
   expect(tags).toContain('cargo/deploy-server@1.1.0');

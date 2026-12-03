@@ -65,7 +65,6 @@ export function validExecution(value: unknown): value is Execution {
     oid(value.prepared) &&
     Array.isArray(value.packages) &&
     validTagOnly(value.tagOnly, value.packages) &&
-    Array.isArray(value.packages) &&
     new Set(
       value.packages.map((entry: unknown) => (record(entry) ? entry.id : null)),
     ).size === value.packages.length &&

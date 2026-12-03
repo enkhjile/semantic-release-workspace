@@ -77,12 +77,16 @@ async function tags(
   context: VerifyConditionsContext,
   state: Execution,
   planning: PlanningState,
-  create = false,
+  // 'published' tags uploaded packages once published; 'all' also tags tag-only ones,
+  // which happens once after every upload.
+  create: 'none' | 'published' | 'all' = 'none',
 ) {
-  // Uploaded packages are tagged once published; tag-only packages are always ready.
   const entries = [
     ...state.packages.map((entry) => ({ entry, ready: entry.published })),
-    ...(state.tagOnly ?? []).map((entry) => ({ entry, ready: true })),
+    ...(state.tagOnly ?? []).map((entry) => ({
+      entry,
+      ready: create === 'all',
+    })),
   ];
   for (const { entry, ready } of entries) {
     const pkg = planning.plan.packages.find((pkg) => pkg.id === entry.id);
@@ -113,7 +117,7 @@ async function tags(
         'EWORKSPACETAG',
       );
     if (!remote && entry.tagged) entry.tagged = false;
-    if (create && ready && !entry.tagged) {
+    if (create !== 'none' && ready && !entry.tagged) {
       if (!local) await git(context, 'tag', tag, state.prepared);
       await git(
         context,
@@ -583,12 +587,12 @@ export async function publishPackages(
       // Persist the successful response (or recovered proof) before pushing tags.
       entry.published = true;
       await persist();
-      await tags(context, execution, planning, true);
+      await tags(context, execution, planning, 'published');
       await persist();
       context.logger.log('Published %s@%s.', pkg.id, pkg.nextVersion);
     }
     if (execution.tagOnly?.some((entry) => !entry.tagged)) {
-      await tags(context, execution, planning, true);
+      await tags(context, execution, planning, 'all');
       await persist();
       for (const entry of execution.tagOnly)
         context.logger.log(
