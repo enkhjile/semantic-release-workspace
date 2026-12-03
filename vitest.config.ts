@@ -5,7 +5,9 @@ import { configDefaults, defineConfig } from 'vitest/config';
 const unit = [
   'test/coordination.test.ts',
   'test/manifests.test.ts',
+  'test/publication-state.test.ts',
   'test/python-versions.test.ts',
+  'test/tag-only-config.test.ts',
 ];
 
 export default defineConfig({

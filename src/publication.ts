@@ -79,7 +79,12 @@ async function tags(
   planning: PlanningState,
   create = false,
 ) {
-  for (const entry of state.packages) {
+  // Uploaded packages are tagged once published; tag-only packages are always ready.
+  const entries = [
+    ...state.packages.map((entry) => ({ entry, ready: entry.published })),
+    ...(state.tagOnly ?? []).map((entry) => ({ entry, ready: true })),
+  ];
+  for (const { entry, ready } of entries) {
     const pkg = planning.plan.packages.find((pkg) => pkg.id === entry.id);
     if (!pkg?.nextVersion)
       return releaseError(
@@ -108,7 +113,7 @@ async function tags(
         'EWORKSPACETAG',
       );
     if (!remote && entry.tagged) entry.tagged = false;
-    if (create && entry.published && !entry.tagged) {
+    if (create && ready && !entry.tagged) {
       if (!local) await git(context, 'tag', tag, state.prepared);
       await git(
         context,
@@ -302,7 +307,14 @@ export async function preparePublication(
         context,
         entry.destination,
       );
-  let execution: Execution = { prepared, packages: entries };
+  const tagOnly = planning.plan.packages
+    .filter((pkg) => pkg.nextVersion && pkg.tagOnly)
+    .map((pkg) => ({ id: pkg.id, tagged: false }));
+  let execution: Execution = {
+    prepared,
+    packages: entries,
+    ...(tagOnly.length ? { tagOnly } : {}),
+  };
   const previous =
     planning.current.journal?.status === 'pending'
       ? planning.current.journal.execution
@@ -574,6 +586,17 @@ export async function publishPackages(
       await tags(context, execution, planning, true);
       await persist();
       context.logger.log('Published %s@%s.', pkg.id, pkg.nextVersion);
+    }
+    if (execution.tagOnly?.some((entry) => !entry.tagged)) {
+      await tags(context, execution, planning, true);
+      await persist();
+      for (const entry of execution.tagOnly)
+        context.logger.log(
+          'Tagged %s@%s without publishing.',
+          entry.id,
+          planning.plan.packages.find((pkg) => pkg.id === entry.id)
+            ?.nextVersion,
+        );
     }
   } finally {
     try {

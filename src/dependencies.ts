@@ -335,6 +335,16 @@ export function coordinateDependencies(
     const target = byId.get(edge.target);
     const owner = byId.get(edge.owner);
     if (!target || !owner?.type) continue;
+    // Tag-only packages never reach a registry, so a published dependent could not
+    // resolve them. Reject before any tag or upload; npm dev dependencies are not shipped.
+    if (
+      target.tagOnly &&
+      !owner.private &&
+      !(edge.ecosystem === 'npm' && edge.field[0] === 'devDependencies')
+    )
+      dependencyError(
+        `Published package ${owner.id} cannot depend on tag-only package ${target.id}.`,
+      );
     const proposed = update(edge, target);
     if (proposed) owner.dependencyUpdates.push(proposed);
   }

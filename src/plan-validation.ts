@@ -80,6 +80,8 @@ export function validPlanning(value: unknown): value is PlanningState {
       names.has(pkg.id) ||
       !path(pkg.path) ||
       typeof pkg.private !== 'boolean' ||
+      (pkg.tagOnly !== undefined &&
+        (pkg.tagOnly !== true || pkg.private !== true)) ||
       !(
         pkg.currentVersion === null ||
         validPackageVersion(String(pkg.id), pkg.currentVersion)
