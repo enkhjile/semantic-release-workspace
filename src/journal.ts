@@ -131,17 +131,29 @@ function parseJournal(raw: string): Journal {
       if (result.schemaVersion !== 3 && result.execution !== undefined)
         throw new Error('Unexpected execution payload');
       if (result.execution && result.planning) {
-        const ids = result.planning.plan.packages
-          .filter((pkg) => pkg.nextVersion && !pkg.private)
-          .map((pkg) => pkg.id)
-          .sort();
+        const planned = (tagOnly: boolean) =>
+          JSON.stringify(
+            result.planning?.plan.packages
+              .filter(
+                (pkg) =>
+                  pkg.nextVersion &&
+                  (tagOnly ? pkg.tagOnly === true : !pkg.private),
+              )
+              .map((pkg) => pkg.id)
+              .sort(),
+          );
+        const tagOnly = result.execution.tagOnly ?? [];
         if (
-          JSON.stringify(ids) !==
+          planned(false) !==
             JSON.stringify(
               result.execution.packages.map((pkg) => pkg.id).sort(),
             ) ||
+          planned(true) !==
+            JSON.stringify(tagOnly.map((pkg) => pkg.id).sort()) ||
           (result.status === 'complete' &&
-            result.execution.packages.some((pkg) => !pkg.tagged))
+            [...result.execution.packages, ...tagOnly].some(
+              (pkg) => !pkg.tagged,
+            ))
         )
           throw new Error('Incomplete execution');
       }

@@ -5,6 +5,7 @@ Detailed behavior and options for semantic-release-workspace. Start with the
 - [Release modes](#release-modes)
 - [Workspace discovery](#workspace-discovery)
 - [Package versions and dependencies](#package-versions-and-dependencies)
+- [Tag-only packages](#tag-only-packages)
 - [Release notes and changelogs](#release-notes-and-changelogs)
 - [npm publishing](#npm-publishing), [Cargo publishing](#cargo-publishing), and [Python publishing](#python-publishing)
 - [Branches and channels](#branches-and-channels)
@@ -133,7 +134,8 @@ See the [uv example](examples.md#uv) and the upstream
 Overlapping selections are deduplicated by canonical path. Nested packages stay
 separate; the deepest package owns a changed file, and different ecosystems at
 the same directory both own it. Private packages remain in dependency planning
-but receive no registry upload or package tag.
+but receive no registry upload or package tag, unless they are
+[tag-only](#tag-only-packages).
 
 Duplicate names fail within each ecosystem, including private packages. npm,
 Cargo and Python may share a name. Git, package-manager caches, Python `.venv`
@@ -224,18 +226,73 @@ is `workspace-v1.0.0`; single-default-branch operation uses a patch counter,
 while multi-branch operation uses the strongest planned release type.
 With an empty inventory, the plugin retains repository-wide lifecycle tracking.
 
+## Tag-only packages
+
+Applications you deploy rather than publish (a server binary, a web app, a
+container image) can still get independent versions. List their package ids in
+`tagOnly`:
+
+```js
+export default {
+  branches: ['main'],
+  tagFormat: 'workspace-v${version}',
+  plugins: [
+    [
+      'semantic-release-workspace',
+      {
+        tagOnly: ['cargo:api-server', 'npm:web', 'python:worker'],
+      },
+    ],
+  ],
+};
+```
+
+A package id is `<ecosystem>:<name>`, using the npm name, Cargo crate name or
+normalized Python project name. Each listed package must already be private in
+its own manifest: `"private": true` for npm, `publish = false` (or `publish = []`)
+for Cargo, and no build system or `tool.uv.package = false` for uv. Unknown,
+duplicate, non-string or public ids fail with `EWORKSPACECONFIG`. `tagOnly` adds
+versions and tags to private packages; it never changes whether a package can be
+published.
+
+A tag-only package is planned like any other: attributed commits select it,
+it gets its own version, and its new version is written into the prepared
+commit's manifest. Like every private package it is never packed, probed or
+uploaded, so it needs no registry configuration or credentials. Its
+`npm/<name>@<version>`, `cargo/<name>@<version>` or `python/<name>@<version>`
+tag points to the prepared commit, so a build from that tag sees the new
+manifest version. The plugin does not update lockfiles: a Cargo build from the
+tag with `--locked` fails because `Cargo.lock` still records the source version.
+
+Tag-only packages count as private for dependencies. A published package
+that depends on a tag-only package fails planning with `EWORKSPACEDEPENDENCY`
+before any tag or upload. npm `devDependencies` and versionless Cargo dev
+dependencies are exempt, because they are not published. Tag-only packages
+can depend on private and published packages.
+
+With `publish: false`, tag-only packages are planned but not tagged, like every
+other package. Tag-only versions take part in prerelease and maintenance
+branches; channel promotion has nothing to move for them, because their tags
+already exist. Release notes label them `(tag-only)`, and the optional root
+changelog includes them.
+
+To version an application that shares code with other members, combine
+`tagOnly` with [`sharedFiles`](#package-versions-and-dependencies): changed
+paths select packages, so a change to a private library otherwise releases only
+that library.
+
 ## Release notes and changelogs
 
 Release notes group attributed Conventional Commits and dependency changes by
-package, label private packages, name actual npm destination tags, and use the
+package, label private and tag-only packages, name actual npm destination tags, and use the
 source commit's date. Unchanged packages get no new entry. A collapsible JSON
 plan and the plugin's publish result expose package versions, commits, dependency
-field locations, private flags, and ordered groups.
+field locations, private and tag-only flags, and ordered groups.
 
 Set `changelog: true` to generate **one root `CHANGELOG.md`**, with a section for
-each released public package and its independent version. The default is `false`;
+each released public or tag-only package and its independent version. The default is `false`;
 other types are rejected. Entries include source date, channel, and notes.
-Unchanged/private packages get no new changelog section. Retained root history
+Unchanged packages and private packages that are not tag-only get no new changelog section. Retained root history
 survives later releases of other packages and package directory moves. Explicit
 committed edits to the root file take precedence. Re-enabling changelogs preserves
 previous generated history without backfilling disabled releases. Stable and

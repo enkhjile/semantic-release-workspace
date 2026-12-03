@@ -1,5 +1,6 @@
 import { realpath } from 'node:fs/promises';
 import SemanticReleaseError from '@semantic-release/error';
+import { packageId } from './attribution.js';
 import { discoverCargoWorkspaces } from './cargo-discovery.js';
 import { discoverJavaScriptWorkspaces } from './javascript-discovery.js';
 import { discoverPythonWorkspaces } from './python-discovery.js';
@@ -47,4 +48,36 @@ export async function discoverWorkspaces(
     source: sources.length > 1 ? 'mixed' : (sources[0] ?? null),
     packages,
   };
+}
+
+// Validates the `tagOnly` package ids. Listed packages must already be private in
+// their manifests, so registry paths skip them; planning still versions and tags them.
+export function tagOnlyIds(
+  inventory: WorkspaceInventory,
+  value: unknown,
+): Set<string> {
+  if (value === undefined) return new Set();
+  if (
+    !Array.isArray(value) ||
+    !value.every((item) => typeof item === 'string') ||
+    new Set(value).size !== value.length
+  )
+    throw new SemanticReleaseError(
+      'tagOnly must be a list of unique package ids such as cargo:my-app.',
+      'EWORKSPACECONFIG',
+    );
+  for (const id of value) {
+    const pkg = inventory.packages.find((entry) => packageId(entry) === id);
+    if (!pkg)
+      throw new SemanticReleaseError(
+        `tagOnly names no workspace package: ${id}.`,
+        'EWORKSPACECONFIG',
+      );
+    if (!pkg.private)
+      throw new SemanticReleaseError(
+        `tagOnly package ${id} must be private in its manifest: "private": true for npm, publish = false for Cargo, or no build system or tool.uv.package = false for uv.`,
+        'EWORKSPACECONFIG',
+      );
+  }
+  return new Set(value);
 }

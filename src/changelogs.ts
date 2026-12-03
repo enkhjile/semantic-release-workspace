@@ -2,10 +2,11 @@ import type { VerifyConditionsContext } from 'semantic-release';
 import { lte, prerelease } from 'semver';
 import { git, type Journal, type Snapshot } from './journal.js';
 import { readReleaseFile } from './manifests.js';
-import type {
-  ChangelogChange,
-  PlanningState,
-  ReleaseNotes,
+import {
+  type ChangelogChange,
+  type PlanningState,
+  type ReleaseNotes,
+  receivesTag,
 } from './plan-types.js';
 import { comparableVersion } from './python-versions.js';
 import {
@@ -41,7 +42,7 @@ function changelogOrigins(
       if (!journal.execution || !ancestors.has(journal.head) || !change)
         return [];
       const eligible = journal.planning?.plan.packages.every((old) => {
-        if (!old.nextVersion || old.private) return true;
+        if (!old.nextVersion || !receivesTag(old)) return true;
         const current = planning.plan.packages.find(
           (pkg) => pkg.id === old.id,
         )?.currentVersion;
@@ -97,7 +98,7 @@ export async function changelogChanges(
   if (!notes.changelog) return [];
   const packages = notes.packages.filter((pkg) =>
     planning.plan.packages.some(
-      (entry) => entry.id === pkg.id && !entry.private,
+      (entry) => entry.id === pkg.id && receivesTag(entry),
     ),
   );
   if (!packages.length) return [];

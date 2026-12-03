@@ -61,6 +61,10 @@ Only local reference conversion needed by native packaging derives a requirement
 from a workspace package version. Strongly connected components provide stable
 dependency-first groups; npm cycles can be published and Cargo cycles are rejected.
 Private packages participate in plans but receive no uploads or package tags.
+Tag-only packages are private packages that still receive package tags. The
+`tagOnly` setting only accepts packages whose manifests are already private, so
+registry paths need no special case; planning rejects published packages that
+depend on them.
 
 This boundary keeps dependency adoption under the maintainer's control. An app
 can keep consuming an older registry version while core releases independently.
@@ -129,7 +133,8 @@ it retains the archive and persists an upload intent. A successful upload respon
 is persisted as published immediately. A lost response remains uncertain: recovery
 requires matching npm integrity (and enabled provenance) or Cargo index checksum, or matching Python distribution filenames/checksums,
 together with this batch's recorded intent. Foreign versions fail even if their
-bytes match. Publication and tag progress are persisted separately, so a failed
+bytes match. Tag-only packages are recorded in a separate list with only their
+tag progress, and are tagged on the prepared commit after the uploads. Publication and tag progress are persisted separately, so a failed
 tag push can resume without registry reads or uploading again. Older acknowledged
 npm receipts are also accepted; local artifact validation still runs on every retry.
 Visibility polling is limited to uncertain upload recovery and newly published

@@ -22,11 +22,23 @@ export interface PackagePlan {
   name: string;
   path: string;
   private: boolean;
+  tagOnly?: true;
   currentVersion: string | null;
   nextVersion: string | null;
   type: ReleaseType | null;
   commits: Commit[];
   dependencyUpdates: DependencyUpdate[];
+}
+// Public packages and tag-only packages receive package tags; other private ones do not.
+export function receivesTag(
+  pkg: Pick<PackagePlan, 'private' | 'tagOnly'>,
+): boolean {
+  return !pkg.private || pkg.tagOnly === true;
+}
+export function visibility(
+  pkg: Pick<PackagePlan, 'private' | 'tagOnly'>,
+): 'tag-only' | 'private' | null {
+  return pkg.tagOnly ? 'tag-only' : pkg.private ? 'private' : null;
 }
 export interface ReleasePlan {
   release?: {
