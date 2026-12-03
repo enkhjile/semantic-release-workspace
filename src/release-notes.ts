@@ -5,10 +5,12 @@ import type { VerifyConditionsContext } from 'semantic-release';
 import { npmChannel } from './branches.js';
 import { changelogChanges } from './changelogs.js';
 import { git, type Journal, type Snapshot } from './journal.js';
-import type {
-  PackageVersion,
-  PlanningState,
-  ReleaseNotes,
+import {
+  type PackageVersion,
+  type PlanningState,
+  type ReleaseNotes,
+  receivesTag,
+  visibility,
 } from './plan-types.js';
 import { planNotes } from './planning.js';
 import type { PublicationPackage } from './publication-state.js';
@@ -105,15 +107,11 @@ export async function notesForRelease(
         ].join('\n')
       : '';
     let channel: string | null = null;
-    if (!pkg.private) {
-      if (pkg.ecosystem === 'npm') {
-        channel =
-          destinations.find((entry) => entry.id === pkg.id)?.destination.tag ??
-          npmChannel(context.branch.channel);
-      } else {
-        channel = context.branch.channel || null;
-      }
-    }
+    if (pkg.ecosystem === 'npm' && !pkg.private)
+      channel =
+        destinations.find((entry) => entry.id === pkg.id)?.destination.tag ??
+        npmChannel(context.branch.channel);
+    else if (receivesTag(pkg)) channel = context.branch.channel || null;
     result.packages.push({
       id: pkg.id,
       version: pkg.nextVersion,
@@ -158,12 +156,18 @@ export function formatReleaseNotes(
       ? ['No new changelog entries, package versions or artifacts are created.']
       : []),
     '',
-    ...notes.packages.flatMap((pkg) => [
-      `## ${pkg.id}@${pkg.version}${planning.plan.packages.find((entry) => entry.id === pkg.id)?.private ? ' (private)' : ''}`,
-      '',
-      pkg.notes,
-      '',
-    ]),
+    ...notes.packages.flatMap((pkg) => {
+      const planned = planning.plan.packages.find(
+        (entry) => entry.id === pkg.id,
+      );
+      const label = planned && visibility(planned);
+      return [
+        `## ${pkg.id}@${pkg.version}${label ? ` (${label})` : ''}`,
+        '',
+        pkg.notes,
+        '',
+      ];
+    }),
     ...(notes.changelogs.length
       ? [
           `Changelog: ${notes.changelogs.map((change) => `\`${change.path}\``).join(', ')}`,

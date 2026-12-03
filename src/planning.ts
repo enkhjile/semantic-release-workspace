@@ -12,9 +12,15 @@ import {
   releaseRoute,
 } from './branches.js';
 import { coordinateDependencies } from './dependencies.js';
-import { discoverWorkspaces } from './discovery.js';
+import { discoverWorkspaces, tagOnlyIds } from './discovery.js';
 import { baseline, git, readCommits, snapshot } from './journal.js';
-import type { PackagePlan, PackageVersion, ReleasePlan } from './plan-types.js';
+import {
+  type PackagePlan,
+  type PackageVersion,
+  type ReleasePlan,
+  receivesTag,
+  visibility,
+} from './plan-types.js';
 import { comparableVersion, validPackageVersion } from './python-versions.js';
 import { record, text } from './workspace-files.js';
 import type { WorkspacePackage } from './workspace-types.js';
@@ -51,6 +57,7 @@ export async function createVersionPlan(
 ) {
   const current = await snapshot(context);
   const inventory = await discoverWorkspaces(context.cwd ?? process.cwd());
+  const tagOnly = tagOnlyIds(inventory, config.tagOnly);
   const rawCargo = inventory.packages.some((pkg) => pkg.ecosystem === 'cargo')
     ? await text(inventory.root, join(inventory.root, 'Cargo.toml'))
     : undefined;
@@ -159,6 +166,7 @@ export async function createVersionPlan(
       name: pkg.name,
       path: pkg.path,
       private: pkg.private,
+      ...(tagOnly.has(id) ? { tagOnly: true as const } : {}),
       currentVersion: version,
       nextVersion: type
         ? nextPackageVersion(context, version, type, pkg.ecosystem)
@@ -184,7 +192,7 @@ export async function createVersionPlan(
     (await git(context, 'tag', '--list')).split('\n'),
   );
   for (const pkg of packages) {
-    if (!pkg.nextVersion || pkg.private) continue;
+    if (!pkg.nextVersion || !receivesTag(pkg)) continue;
     const prefix = `${pkg.ecosystem}/${pkg.name}@`;
     const expectedTag = `${prefix}${pkg.nextVersion}`;
     let tags = allocatedTags.has(expectedTag) ? [expectedTag] : [];
@@ -258,7 +266,7 @@ export function planNotes(plan: ReleasePlan, publish = false): string {
       .filter((pkg) => pkg.type)
       .map(
         (pkg) =>
-          `- ${pkg.id}: ${pkg.currentVersion ?? 'unreleased'} → ${pkg.nextVersion} (${pkg.type}${pkg.private ? ', private' : ''})`,
+          `- ${pkg.id}: ${pkg.currentVersion ?? 'unreleased'} → ${pkg.nextVersion} (${[pkg.type, visibility(pkg)].filter(Boolean).join(', ')})`,
       ),
     '',
     publish

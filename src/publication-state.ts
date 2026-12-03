@@ -30,15 +30,41 @@ export interface PublicationPackage {
   published: boolean;
   tagged: boolean;
 }
+// A tag-only package has nothing to upload: tagging the prepared commit releases it.
+export interface TagOnlyPackage {
+  id: string;
+  tagged: boolean;
+}
 export interface Execution {
   prepared: string;
   packages: PublicationPackage[];
+  tagOnly?: TagOnlyPackage[];
+}
+function validTagOnly(value: unknown, packages: unknown[]): boolean {
+  if (value === undefined) return true;
+  if (!Array.isArray(value) || !value.length) return false;
+  const ids = new Set(
+    packages.map((entry: unknown) => (record(entry) ? entry.id : null)),
+  );
+  return value.every((entry: unknown) => {
+    if (
+      !record(entry) ||
+      Object.keys(entry).sort().join() !== 'id,tagged' ||
+      typeof entry.id !== 'string' ||
+      typeof entry.tagged !== 'boolean' ||
+      ids.has(entry.id)
+    )
+      return false;
+    ids.add(entry.id);
+    return true;
+  });
 }
 export function validExecution(value: unknown): value is Execution {
   return (
     record(value) &&
     oid(value.prepared) &&
     Array.isArray(value.packages) &&
+    validTagOnly(value.tagOnly, value.packages) &&
     new Set(
       value.packages.map((entry: unknown) => (record(entry) ? entry.id : null)),
     ).size === value.packages.length &&

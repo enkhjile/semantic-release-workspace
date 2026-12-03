@@ -81,7 +81,9 @@ Before enabling a release workflow:
   npm is needed for npm packaging; Rust/Cargo for crates; uv and Python for
   Python distributions.
 - Configure publishing credentials or a trusted publisher for each public
-  package. Private workspace members are not published.
+  package. Private workspace members are not published. To version and tag a
+  private member, such as a deployed application, list it in
+  [`tagOnly`](https://github.com/enkhjile/semantic-release-workspace/blob/main/docs/reference.md#tag-only-packages).
 - Serialize releases across the entire repository, including different branches.
 
 Use the [GitHub Actions example](https://github.com/enkhjile/semantic-release-workspace/blob/main/docs/examples.md#github-actions-with-oidc)

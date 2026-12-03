@@ -19,7 +19,7 @@ import {
 } from './branches.js';
 import { recordChannels, repairChannels } from './channel-notes.js';
 import { planPromotion, promotionSource, recoverChannels } from './channels.js';
-import { discoverWorkspaces } from './discovery.js';
+import { discoverWorkspaces, tagOnlyIds } from './discovery.js';
 import {
   commitsSinceCompletion,
   git,
@@ -104,6 +104,7 @@ export async function verifyConditions(
     );
   }
   const inventory = await discoverWorkspaces(root);
+  tagOnlyIds(inventory, config.tagOnly);
   context.logger.log(
     'Discovered %d workspace packages (%d publishable).',
     inventory.packages.length,
