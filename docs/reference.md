@@ -133,13 +133,16 @@ See the [uv example](examples.md#uv) and the upstream
 
 Overlapping selections are deduplicated by canonical path. Nested packages stay
 separate; the deepest package owns a changed file, and different ecosystems at
-the same directory both own it. Private packages remain in dependency planning
-but receive no registry upload or package tag, unless they are
-[tag-only](#tag-only-packages).
+the same directory both own it. Private packages are planned like public ones:
+attributed commits give them a new version, written into the prepared manifest
+and listed in the release notes as `(private)`. They receive no registry upload,
+package tag or changelog section unless they are [tag-only](#tag-only-packages),
+so their versions are visible only in prepared commits and the plugin journal.
 
 Duplicate names fail within each ecosystem, including private packages. npm,
-Cargo and Python may share a name. Git, package-manager caches, Python `.venv`
-and generated Cargo `target` directories are excluded. Workspace directory symlinks and symlinked ancestors
+Cargo and Python may share a name. Discovery skips `.git` and `node_modules` in
+every ecosystem; JavaScript and Cargo also skip `.yarn` and `.pnpm`; Cargo and uv
+also skip `target`; uv also skips `.venv`. Workspace directory symlinks and symlinked ancestors
 are rejected. Discovery can read manifest symlinks inside the repository, but
 publication requires regular manifest files, including private and unchanged
 members staged for packaging. Publication dry-runs check this requirement.
@@ -173,12 +176,13 @@ export default {
 };
 ```
 
-By default, `feat:` releases a minor, `fix:` a patch, and breaking changes a
-major; documentation/chore-only changes do not release packages. Each package
-takes its strongest signal. Its baseline follows
-completed ancestor history or a newer reachable `npm/<name>@<version>` or
-`cargo/<name>@<version>` tag, then its declared semantic version. For npm/Cargo,
-a package with no version starts at `1.0.0` on its first release; invalid versions fail.
+By default, `feat:` releases a minor, `fix:`, `perf:` and reverts a patch, and
+breaking changes a major; documentation/chore-only changes do not release
+packages. Each package takes its strongest signal. Its baseline follows
+completed ancestor history or a newer reachable `npm/<name>@<version>`,
+`cargo/<name>@<version>` or `python/<normalized-name>@<version>` tag, then its
+declared version. For npm/Cargo, a package with no version starts at `1.0.0` on
+its first release (`1.0.0-<preid>.1` on a prerelease branch); invalid versions fail.
 Each package retains its own unreleased commits across other packages' batches.
 Inherited Cargo versions are planned independently and written into prepared
 member manifests.
@@ -229,7 +233,8 @@ With an empty inventory, the plugin retains repository-wide lifecycle tracking.
 ## Tag-only packages
 
 Applications you deploy rather than publish (a server binary, a web app, a
-container image) can still get independent versions. List their package ids in
+container image) are private packages. Like every private package they get
+independent versions, but no tags. To tag them, list their package ids in
 `tagOnly`:
 
 ```js
@@ -250,25 +255,27 @@ export default {
 A package id is `<ecosystem>:<name>`, using the npm name, Cargo crate name or
 normalized Python project name. Each listed package must already be private in
 its own manifest: `"private": true` for npm, `publish = false` (or `publish = []`)
-for Cargo, and no build system or `tool.uv.package = false` for uv. Unknown,
-duplicate, non-string or public ids fail with `EWORKSPACECONFIG`. `tagOnly` adds
-versions and tags to private packages; it never changes whether a package can be
-published.
+for Cargo, and no build system or `tool.uv.package = false` for uv. A value
+that is not a list, and unknown, duplicate, non-string or public ids, fail with
+`EWORKSPACECONFIG`. `tagOnly` adds package tags and root changelog sections to
+private packages; it never changes whether a package can be published.
 
 A tag-only package is planned like any other: attributed commits select it,
 it gets its own version, and its new version is written into the prepared
 commit's manifest. Like every private package it is never packed, probed or
 uploaded, so it needs no registry configuration or credentials. Its
-`npm/<name>@<version>`, `cargo/<name>@<version>` or `python/<name>@<version>`
-tag points to the prepared commit, so a build from that tag sees the new
+`npm/<name>@<version>`, `cargo/<name>@<version>` or
+`python/<normalized-name>@<version>` tag points to the prepared commit, so a build from that tag sees the new
 manifest version. The plugin does not update lockfiles: a Cargo build from the
 tag with `--locked` fails because `Cargo.lock` still records the source version.
 
-Tag-only packages count as private for dependencies. A published package
-that depends on a tag-only package fails planning with `EWORKSPACEDEPENDENCY`
-before any tag or upload. npm `devDependencies` and versionless Cargo dev
-dependencies are exempt, because they are not published. Tag-only packages
-can depend on private and published packages.
+Tag-only packages count as private for dependencies. When a published npm
+package or crate is released in a batch and depends on a tag-only package, planning
+fails with `EWORKSPACEDEPENDENCY` before any tag or upload. npm `devDependencies`
+and versionless Cargo dev dependencies are exempt, because they are not
+published. Python dependency requirements are not read, so this check does not
+cover a published Python package that requires a tag-only project. Tag-only
+packages can depend on private and published packages.
 
 With `publish: false`, tag-only packages are planned but not tagged, like every
 other package. Tag-only versions take part in prerelease and maintenance
@@ -385,9 +392,10 @@ copies with installed build tools and native ignore selection.
 A successful npm upload completes publication without waiting for registry reads.
 If the response is lost, recovery checks the registry for matching integrity and,
 when enabled, provenance before accepting an existing version. These uncertain
-uploads get up to five confirmation reads with exponential backoff;
-`npm.visibilityTimeout` bounds the waiting time (default `300000` milliseconds,
-zero disables waiting). Individual requests may run beyond this limit.
+uploads get up to five confirmation reads, with exponential backoff of about
+four seconds in total between them. `npm.visibilityTimeout` can only shorten
+that wait: its default of `300000` milliseconds never applies before the read
+limit, and zero disables waiting. Individual requests may run beyond either limit.
 If confirmation fails, retry the same batch with its retained artifact.
 
 npm packing does not require newly published dependencies to be visible. Cargo
@@ -397,14 +405,15 @@ Independent crates and retries with retained artifacts skip this wait.
 
 ### Trusted publishing and provenance
 
-| Option                  | `"auto"` (default)                                                                                         | `true`                                                                                      | `false`                          |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------- |
-| `npm.trustedPublishing` | Selects OIDC when supported CI identity is available.                                                      | Requires OIDC.                                                                              | Uses configured npm credentials. |
-| `npm.provenance`        | Signs public packages from public GitHub/GitLab repositories when OIDC and signing identity are available. | Requires supported CI, public access/repository, matching source SHA, and signing identity. | Disables signing.                |
+| Option                  | `"auto"` (default)                                                                                                    | `true`                                                                                      | `false`                          |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | -------------------------------- |
+| `npm.trustedPublishing` | Selects OIDC when supported CI identity is available.                                                                 | Requires OIDC.                                                                              | Uses configured npm credentials. |
+| `npm.provenance`        | Signs public packages from public GitHub/GitLab repositories when OIDC is selected and signing identity is available. | Requires supported CI, public access/repository, matching source SHA, and signing identity. | Disables signing.                |
 
 Provenance precedence is plugin option, `publishConfig.provenance`, then native
-npm configuration. `.npmrc` `provenance=false` or `NPM_CONFIG_PROVENANCE=false`
-also disables it. Set `access: 'public'` for new scoped packages; existing public
+npm configuration: `.npmrc` `provenance=false` or `NPM_CONFIG_PROVENANCE=false`
+disables it only when neither of the first two is set. Automatic provenance
+follows OIDC, so `trustedPublishing: false` also turns it off. Set `access: 'public'` for new scoped packages; existing public
 scoped packages can leave access unchanged, checked through the visibility API.
 
 Configure a trusted publisher for **each npm package** with the exact repository,
@@ -484,8 +493,8 @@ Set `cargo: { registry: 'internal' }` on the plugin to override selection.
 Otherwise `CARGO_REGISTRY_DEFAULT`, a single-entry package publish allowlist,
 native default-registry configuration, then `crates-io` determine the registry.
 Package publish allowlists remain enforced. Native credentials come from
-`CARGO_REGISTRY_TOKEN`, `CARGO_REGISTRIES_<NAME>_TOKEN`, or
-`$CARGO_HOME/credentials.toml` (with the usual home-directory fallback).
+`CARGO_REGISTRIES_<NAME>_TOKEN`, then `CARGO_REGISTRY_TOKEN` for crates.io only,
+then `$CARGO_HOME/credentials.toml` (with the usual home-directory fallback).
 Git-index registries and external-credential-provider-only setups are unsupported.
 
 Native Cargo packaging verifies each crate. Internal dependencies resolve from
@@ -531,7 +540,8 @@ No-change runs and dry runs request, exchange, and revoke no credentials.
 
 ## Python publishing
 
-Python publication requires uv 0.13.9 and a Python interpreter on `PATH`.
+Python publication needs uv and a Python interpreter on `PATH`. The plugin is
+tested with uv 0.13.9 and does not check the installed version.
 Use static `project.version` and a declared `[build-system]`. The plugin builds
 both a wheel and a source distribution with uv in a temporary checkout, validates
 their package identity, and retains both files before uploading. Builds use tracked
@@ -542,7 +552,9 @@ Rust-backed Python packages reuse installed rustup toolchains through
 `RUSTUP_HOME` (or the original home’s `.rustup`) and `RUSTUP_TOOLCHAIN`.
 Builds still use an isolated home and do not inherit Cargo publishing credentials.
 
-Set `python.trustedPublishing: true` explicitly to enable Python publishing.
+Python publishing requires `python.trustedPublishing: true`. With publishing
+enabled, releasing a public Python package fails with `EWORKSPACECONFIG`
+when it is not set; use `publish: false` for planning-only runs.
 Python publishing supports GitHub Actions OIDC with PyPI and TestPyPI; custom
 registries and long-lived token authentication are unsupported.
 Python uses required trusted publishing; stored PyPI tokens and uv credentials
@@ -613,7 +625,7 @@ export default {
 ```
 
 Prereleases have package-local counters such as `1.2.0-rc.1` and
-`1.2.0-rc.2`; stronger commit signals can advance the target stable version.
+`1.2.0-rc.2` (`1.2.0rc1` and `1.2.0rc2` for Python); stronger commit signals can advance the target stable version.
 Stable branches exclude prerelease baselines, and merging prerelease work creates
 stable package versions. Explicit dependency requirements are preserved: upgrade
 prerelease pins to stable versions yourself before releasing the dependent on
@@ -624,7 +636,8 @@ Different prerelease identifiers retain separate histories and artifacts.
 
 Use one identifier containing a letter or hyphen (`alpha`, `rc`, `beta-test`).
 Dotted and numeric-only identifiers are rejected because semantic-release 25's
-last-release lookup cannot reliably recover them. Custom npm channels belong in
+last-release lookup cannot reliably recover them. A workspace with any Python
+package accepts only `alpha`, `beta` and `rc`. Custom npm channels belong in
 `branches[].channel`: the default becomes `latest`, `next` stays `next`, and
 numeric ranges such as `1.x` become `release-1.x`. Cargo uses SemVer/Git channel
 membership because registries have no dist-tags.
@@ -642,7 +655,7 @@ can advance when package allocations do not conflict; still serialize all jobs.
 
 Merging a higher stable branch into a lower one can promote its original versions
 through `addChannel`. The plugin checks retained artifacts and registry proofs,
-then moves npm tags; Cargo versions are reused without uploading. No package is
+then moves npm tags; Cargo and Python versions are reused without uploading. No package is
 rebuilt, republished, or signed again, and no new changelog entry is created.
 Promotions include packages unchanged in the latest batch, preserve newer
 published versions already reachable on the destination branch, and require
@@ -660,7 +673,8 @@ Versions, destinations, authentication policy, notes, and retained artifacts sta
 fixed. New batch attempt tags may be allocated without changing package versions.
 
 The source branch stays at its original commit. Package tags
-`npm/<name>@<version>` and `cargo/<name>@<version>` point to a prepared commit
+`npm/<name>@<version>`, `cargo/<name>@<version>` and
+`python/<normalized-name>@<version>` point to a prepared commit
 containing released manifests and optional changelogs. Existing checkout bytes
 are restored after success/failure; recovery rejects user edits and changed
 symlink paths rather than overwriting them. Lockfile changes stay in isolated

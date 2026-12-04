@@ -13,8 +13,9 @@ One coordinator avoids independent release lifecycles whose partial completion
 would be difficult to reconcile across dependent packages.
 
 A `workspace-v<version>` batch tag identifies a coordinator attempt at a source
-commit. Package versions are independent: `npm/<name>@<version>` and
-`cargo/<name>@<version>` tags identify the prepared release commit. A retry after
+commit. Package versions are independent: `npm/<name>@<version>`,
+`cargo/<name>@<version>` and `python/<normalized-name>@<version>` tags identify
+the prepared release commit. A retry after
 core pushed a batch tag may allocate another coordinator version while retaining
 the same package versions, plan and artifacts. Completion history, rather than
 the latest batch tag, determines which source work remains unreleased.
@@ -23,8 +24,10 @@ the latest batch tag, determines which source work remains unreleased.
 - Verification checks configuration, the repository root and clean source state,
   recovering expected prepared files and channel metadata when necessary.
 - Analysis and release verification compute plans and check publication policy.
+- Notes generation plans channel promotions or renders the batch notes.
 - Preparation freezes release output and pushes a pending journal before tagging.
 - Publication performs dependency-first uploads and package tagging.
+- Channel addition applies a pending promotion and records channel membership.
 - Success records completion; failure preserves pending state for another run.
 
 The single default release branch uses a patch coordinator counter. Multiple
@@ -44,7 +47,8 @@ path exclusions. Private packages remain in the inventory for local dependency
 validation and ordering, but do not automatically select public dependents.
 Publication preflight validates the planned manifest edits using the same
 regular-file checks as recovery, including in dry-runs. Discovery may read an
-in-repository manifest symlink, but publication never replaces it.
+in-repository manifest symlink, but publication never replaces it: a release
+that needs to edit a symlinked manifest fails with `EWORKSPACEDIRTY`.
 
 [Attribution](../src/attribution.ts) assigns commits by changed paths, not scopes.
 The deepest package owns a path; ecosystems sharing that directory both own it.
@@ -59,12 +63,14 @@ selecting dependents or increasing their release types. Explicit npm and Cargo
 requirements remain as committed, even when both packages release together.
 Only local reference conversion needed by native packaging derives a requirement
 from a workspace package version. Strongly connected components provide stable
-dependency-first groups; npm cycles can be published and Cargo cycles are rejected.
-Private packages participate in plans but receive no uploads or package tags.
-Tag-only packages are private packages that still receive package tags. The
-`tagOnly` setting only accepts packages whose manifests are already private, so
-registry paths need no special case; planning rejects published packages that
-depend on them.
+dependency-first groups; npm cycles can be published, and publication preflight
+rejects Cargo cycles (planning-only runs accept them).
+Private packages participate in plans and get versions, but receive no uploads
+or package tags. Tag-only packages are private packages that still receive
+package tags. The `tagOnly` setting only accepts packages whose manifests are
+already private, so registry paths need no special case. Planning rejects an npm
+package or crate released in the batch that depends on a tag-only package,
+except through npm `devDependencies` and versionless Cargo dev dependencies.
 
 This boundary keeps dependency adoption under the maintainer's control. An app
 can keep consuming an older registry version while core releases independently.
@@ -161,7 +167,8 @@ upload, request identities or sign.
 and [execution validation](../src/publication-state.ts) reject inconsistent state
 before it becomes a baseline. Schema 1 contains batch lifecycle state; schema 2
 adds plans, versions and dependency projections; schema 3 adds the prepared
-commit, destinations and publication progress. Retained release notes are optional
+commit, destinations and publication progress, plus an optional `tagOnly` list
+of tag progress for tag-only packages. Retained release notes are optional
 for older journals. All three schemas remain readable.
 
 Current branch journals attach to the repository's single root commit; completed
@@ -207,7 +214,7 @@ settings while binding requests to the frozen registry origin. Identity,
 exchange, signing and Cargo credential-bearing requests reject redirects.
 Subprocess output and authenticated URLs are withheld from release errors.
 
-Python requires OIDC. The plugin exchanges and revokes short-lived PyPI tokens
+Python requires GitHub Actions OIDC. The plugin exchanges and revokes short-lived PyPI tokens
 with redirects rejected, then gives the token only to native uv upload. uv's
 native OIDC client is not used because it permits redirects on token-bearing
 requests. Builds receive no publishing identity; uploads use isolated uv settings
@@ -250,7 +257,7 @@ core records its channel, allowing startup recovery even when core no longer
 calls `addChannel`. Promotion does not pack, upload or sign again.
 
 [Release notes](../src/release-notes.ts) use attributed commits and source dates.
-[The optional root changelog](../src/changelogs.ts) groups released public packages
+[The optional root changelog](../src/changelogs.ts) groups released public and tag-only packages
 by identity/version and freezes exact before/after bytes in the journal and
 prepared commit. Retained root history survives batches that change different
 members and package moves; explicit source edits take precedence. Stable and

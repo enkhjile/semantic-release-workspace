@@ -89,8 +89,9 @@ Use npm's root manifest with `"packageManager": "yarn@4.18.1"` added.
 Install with `yarn add -D 'semantic-release@^25.0.9' semantic-release-workspace`.
 Commit `yarn.lock` and use `yarn install --immutable` in CI.
 Launch with `yarn exec semantic-release`. For this example, set
-`nodeLinker: node-modules` in `.yarnrc.yml`; the installed npm executable
-is used for package archives.
+`nodeLinker: node-modules` in `.yarnrc.yml`: packaging runs `npm pack` in an
+isolated copy that links the installed `node_modules` folders, so package
+scripts need a `node_modules` layout.
 
 ## Cargo
 
@@ -143,7 +144,8 @@ Keep `packages/*` for JavaScript and `crates/*` for Rust; use one root
 
 A commit touching only `packages/core/index.js` selects the npm core package.
 A commit touching only `crates/core/src/lib.rs` selects the Cargo core crate.
-Matching names do not synchronize versions across ecosystems.
+Packages in different ecosystems keep separate versions, even when their names
+match.
 
 ## Changelog and GitHub release
 
@@ -226,7 +228,8 @@ before trust can be configured. See
 [npm's guide](https://docs.npmjs.com/trusted-publishers/) and
 [crates.io's guide](https://crates.io/docs/trusted-publishing).
 
-The plugin selects OIDC automatically in supported CI. For public npm packages
+The plugin selects OIDC automatically for npm and Cargo in supported CI; Python
+publishing needs `python.trustedPublishing: true` (see [uv](#uv)). For public npm packages
 in public repositories, provenance is automatic too. No publish token is needed
 once trust is configured; private dependency installation may still need read
 credentials. For required OIDC/provenance and alternate registries, see the

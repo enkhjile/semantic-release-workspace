@@ -55,7 +55,7 @@ export default {
 Use your release branch instead of `main` if needed. The exact `tagFormat` is
 required: semantic-release tracks release batches with `workspace-v…` tags,
 while this plugin creates independent `npm/<name>@<version>`,
-`cargo/<name>@<version>` and `python/<name>@<version>` package tags.
+`cargo/<name>@<version>` and `python/<normalized-name>@<version>` package tags.
 A batch version is not a package version.
 
 The plugin handles commit analysis, manifests, notes, and publishing. Do not add
@@ -81,8 +81,8 @@ Before enabling a release workflow:
   npm is needed for npm packaging; Rust/Cargo for crates; uv and Python for
   Python distributions.
 - Configure publishing credentials or a trusted publisher for each public
-  package. Private workspace members are not published. To version and tag a
-  private member, such as a deployed application, list it in
+  package. Private workspace members get versions but are not published or
+  tagged. To tag a private member, such as a deployed application, list it in
   [`tagOnly`](https://github.com/enkhjile/semantic-release-workspace/blob/main/docs/reference.md#tag-only-packages).
 - Serialize releases across the entire repository, including different branches.
 
