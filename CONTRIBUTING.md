@@ -92,7 +92,7 @@ pnpm pack
 Then install it in a disposable consumer repository, replacing the path:
 
 ```sh
-npm install --save-dev 'semantic-release@^25.0.9' /absolute/path/to/semantic-release-workspace-0.0.0-development.tgz
+npm install --save-dev 'semantic-release@^26.0.1' /absolute/path/to/semantic-release-workspace-0.0.0-development.tgz
 ```
 
 Use local registry fixtures for publication tests. Remove the generated tarball
@@ -135,8 +135,11 @@ and `main`/`release` pushes changing only root `README.md`, `CONTRIBUTING.md`,
 [Full verification](.github/workflows/verify.yml) runs lint, types, build, unit
 tests, all integration tests and packaging on the minimum supported Node (the
 first version in `engines.node`), the project runtime (`devEngines.runtime`) and
-`node@latest`. Today the first two are both 24.22.3, so the 26.x floor is not
-tested separately. Manual runs always perform full verification. Ordinary feature branch
+`node@latest`. Today these are Node 24.22.3, which runs the tests against
+semantic-release 25 (the `semantic-release-25` dev dependency), and Node 26.13.1
+and the latest Node, which run them against semantic-release 26. The release
+jobs use the project runtime, because semantic-release 26 needs Node 26.13+.
+Manual runs always perform full verification. Ordinary feature branch
 pushes do not duplicate PR runs; open a draft PR for feedback.
 
 The npm trusted publisher is bound to `ci.yml`; changing that filename requires

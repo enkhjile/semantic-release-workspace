@@ -1,6 +1,6 @@
 import { Writable } from 'node:stream';
 import SemanticReleaseError from '@semantic-release/error';
-import semanticRelease from 'semantic-release';
+import { semanticRelease } from './semantic-release.mjs';
 
 const [cwd, repositoryUrl, plugin, settingsJson] = process.argv.slice(2);
 const settings = JSON.parse(settingsJson);

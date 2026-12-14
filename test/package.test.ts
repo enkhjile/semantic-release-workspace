@@ -2,10 +2,10 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
-import { minVersion, satisfies } from 'semver';
+import { intersects, major, minVersion, satisfies } from 'semver';
 import { expect, test } from 'vitest';
 
-test.each(['semantic-release', 'tsdown'])(
+test.each(['semantic-release-25', 'tsdown'])(
   'the declared Node minimum supports %s',
   (dependency) => {
     const manifest = JSON.parse(
@@ -18,6 +18,46 @@ test.each(['semantic-release', 'tsdown'])(
     expect(satisfies(minimum ?? '', required.engines.node)).toBe(true);
   },
 );
+
+test.each(['semantic-release-25', 'semantic-release'])(
+  'the semantic-release peer range covers %s on a supported Node',
+  (dependency) => {
+    const manifest = JSON.parse(
+      readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+    );
+    const required = createRequire(import.meta.url)(
+      `${dependency}/package.json`,
+    );
+    expect(
+      satisfies(
+        required.version,
+        manifest.peerDependencies['semantic-release'],
+      ),
+    ).toBe(true);
+    expect(intersects(required.engines.node, manifest.engines.node)).toBe(true);
+  },
+);
+
+test('the project runtime runs the semantic-release used for releases', () => {
+  const manifest = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  const required = createRequire(import.meta.url)(
+    'semantic-release/package.json',
+  );
+  expect(
+    satisfies(manifest.devEngines.runtime.version, required.engines.node),
+  ).toBe(true);
+});
+
+test('release fixtures run the semantic-release major this Node supports', async () => {
+  const { semanticReleaseVersion } = await import(
+    new URL('./fixtures/semantic-release.mjs', import.meta.url).href
+  );
+  expect(major(semanticReleaseVersion)).toBe(
+    major(process.version) >= 26 ? 26 : 25,
+  );
+});
 
 test('the built package can be imported by Node through its public export', () => {
   expect(() =>

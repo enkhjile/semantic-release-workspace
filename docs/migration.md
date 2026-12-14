@@ -11,12 +11,12 @@ changes again.
 
 ## Tags versus notes
 
-| State                                                           | Purpose during migration                                                                                            |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Existing shared tags and semantic-release channel notes         | Preserve the old release/channel history unchanged.                                                                 |
-| Seeded `npm/`, `cargo/` and `python/` package tags              | Establish each package's version and already-released commit boundary. No new notes are needed for these baselines. |
-| New `workspace-v…` tags and coordinator channel notes           | Track future release batches and their channels; created automatically during releases.                             |
-| Plugin journals in Git notes and retained artifact refs         | Track pending/completed batches and recovery artifacts; created by the plugin, not imported from old channel notes. |
+| State                                                   | Purpose during migration                                                                                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Existing shared tags and semantic-release channel notes | Preserve the old release/channel history unchanged.                                                                 |
+| Seeded `npm/`, `cargo/` and `python/` package tags      | Establish each package's version and already-released commit boundary. No new notes are needed for these baselines. |
+| New `workspace-v…` tags and coordinator channel notes   | Track future release batches and their channels; created automatically during releases.                             |
+| Plugin journals in Git notes and retained artifact refs | Track pending/completed batches and recovery artifacts; created by the plugin, not imported from old channel notes. |
 
 The `workspace-v${version}` tag format starts a separate coordinator history.
 Package baselines are read directly from package tags and ancestry. Existing
@@ -103,12 +103,13 @@ retained artifacts/journals from the old system.
 Install compatible release tools in the repository root:
 
 ```sh
-npm install --save-dev 'semantic-release@^25.0.9' semantic-release-workspace
+npm install --save-dev 'semantic-release@^26.0.1' semantic-release-workspace
 ```
 
 For pnpm use `pnpm add -Dw`; for Yarn use `yarn add -D` (Yarn classic also needs
 `-W`), with the same package names and version requirement.
-Use the [supported Node runtime](../README.md#quick-start). Keep your workspace
+Use the [supported Node runtime](../README.md#quick-start); on Node.js 24, install
+`'semantic-release@^25.0.9'` instead. Keep your workspace
 definitions, source-controlled dependency requirements, and package-manager
 lockfile. Commit installation and configuration changes as `chore:` changes.
 

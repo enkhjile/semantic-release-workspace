@@ -32,11 +32,14 @@ Use Node.js **24.22.3+ within 24.x, or 26.13.1+** and run from your repository r
 Your repository needs a workspace definition; see the
 [examples for each package manager](https://github.com/enkhjile/semantic-release-workspace/blob/main/docs/examples.md).
 
-Install the stable release alongside semantic-release 25:
+Install the stable release alongside semantic-release 26:
 
 ```sh
-npm install --save-dev 'semantic-release@^25.0.9' semantic-release-workspace
+npm install --save-dev 'semantic-release@^26.0.1' semantic-release-workspace
 ```
+
+semantic-release 26 needs Node.js 26.13+. On Node.js 24, install
+`'semantic-release@^25.0.9'` instead; the plugin supports both.
 
 For pnpm use `pnpm add -Dw`; for Yarn use `yarn add -D` (Yarn classic also needs
 `-W`). Pass the same two package names and version requirement.

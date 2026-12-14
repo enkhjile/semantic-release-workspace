@@ -65,9 +65,9 @@ Root `package.json`:
   "name": "workspace-example",
   "private": true,
   "packageManager": "pnpm@12.15.0",
-  "engines": { "node": "^24.22.3 || >=26.13.1" },
+  "engines": { "node": ">=26.13.1" },
   "devEngines": {
-    "runtime": { "name": "node", "version": "24.22.3", "onFail": "download" }
+    "runtime": { "name": "node", "version": "26.13.1", "onFail": "download" }
   }
 }
 ```
@@ -79,14 +79,14 @@ packages:
   - "packages/*"
 ```
 
-Install with `pnpm add -Dw 'semantic-release@^25.0.9' semantic-release-workspace`.
+Install with `pnpm add -Dw 'semantic-release@^26.0.1' semantic-release-workspace`.
 Commit `pnpm-lock.yaml`; use `pnpm install --frozen-lockfile` in CI.
 The runtime pin also supplies Node to the workflow below.
 
 ### Yarn
 
 Use npm's root manifest with `"packageManager": "yarn@4.18.1"` added.
-Install with `yarn add -D 'semantic-release@^25.0.9' semantic-release-workspace`.
+Install with `yarn add -D 'semantic-release@^26.0.1' semantic-release-workspace`.
 Commit `yarn.lock` and use `yarn install --immutable` in CI.
 Launch with `yarn exec semantic-release`. For this example, set
 `nodeLinker: node-modules` in `.yarnrc.yml`: packaging runs `npm pack` in an
@@ -127,7 +127,7 @@ publishing. `publish = false` marks a private crate.
 Even a Cargo-only repository needs Node and semantic-release. Add a private root
 `package.json` (for example the pnpm manifest above), install the release tools,
 and commit their lockfile. For Cargo-only repos, use
-`pnpm add -D 'semantic-release@^25.0.9' semantic-release-workspace` without
+`pnpm add -D 'semantic-release@^26.0.1' semantic-release-workspace` without
 `-w`, or the npm install command from the quick start. No JavaScript workspace
 declaration is needed.
 
