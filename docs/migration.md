@@ -11,12 +11,12 @@ changes again.
 
 ## Tags versus notes
 
-| State                                                           | Purpose during migration                                                                                            |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| Existing shared tags and semantic-release channel notes         | Preserve the old release/channel history unchanged.                                                                 |
-| Seeded `npm/`, `cargo/` and `python/` package tags              | Establish each package's version and already-released commit boundary. No new notes are needed for these baselines. |
-| New `workspace-v…` tags and coordinator channel notes           | Track future release batches and their channels; created automatically during releases.                             |
-| Plugin journals in Git notes and retained artifact refs         | Track pending/completed batches and recovery artifacts; created by the plugin, not imported from old channel notes. |
+| State                                                   | Purpose during migration                                                                                            |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Existing shared tags and semantic-release channel notes | Preserve the old release/channel history unchanged.                                                                 |
+| Seeded `npm/`, `cargo/` and `python/` package tags      | Establish each package's version and already-released commit boundary. No new notes are needed for these baselines. |
+| New `workspace-v…` tags and coordinator channel notes   | Track future release batches and their channels; created automatically during releases.                             |
+| Plugin journals in Git notes and retained artifact refs | Track pending/completed batches and recovery artifacts; created by the plugin, not imported from old channel notes. |
 
 The `workspace-v${version}` tag format starts a separate coordinator history.
 Package baselines are read directly from package tags and ancestry. Existing
