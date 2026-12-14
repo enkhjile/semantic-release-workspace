@@ -17,7 +17,7 @@ import {
   coordinatorType,
   npmChannel,
 } from './branches.js';
-import { recordChannels, repairChannels } from './channel-notes.js';
+import { assertChannels, recordChannels } from './channel-notes.js';
 import { planPromotion, promotionSource, recoverChannels } from './channels.js';
 import { discoverWorkspaces, tagOnlyIds } from './discovery.js';
 import {
@@ -110,8 +110,7 @@ export async function verifyConditions(
     inventory.packages.length,
     inventory.packages.filter((pkg) => !pkg.private).length,
   );
-  const current = await snapshot(context);
-  await repairChannels(context, current);
+  assertChannels(context);
   await recoverChannels(config, context);
 }
 

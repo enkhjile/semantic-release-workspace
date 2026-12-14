@@ -698,8 +698,8 @@ ordinary package/coordinator tags. Standard clones or mirrors may need explicit
 refspecs to preserve these namespaces. Do not delete journals to bypass a pending
 batch: restore damaged state. The exact ref layout and compatibility behavior
 are documented under [durable journals](https://github.com/enkhjile/semantic-release-workspace/blob/main/docs/architecture.md#durable-journals-and-channel-compatibility).
-If a legacy channel repair reports `EWORKSPACECHANNELRETRY`, rerun after that
-repair; dry runs report the repair without writing it.
+If verification reports a coordinator tag without a readable channel note,
+restore `refs/notes/semantic-release-0-workspace` from backup before releasing.
 
 Completion covers package publication and this plugin's success hook. A later
 reporting hook can fail after completion; that is not a reason to republish.

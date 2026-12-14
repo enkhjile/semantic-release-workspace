@@ -191,10 +191,10 @@ refs avoid core's semantic-release notes prefix. The compatibility channel ref
 intentionally sorts before other core notes: core's commit-level reader can
 otherwise mistake a root journal for channel data or lose channels when multiple
 prerelease tags share a source commit. [Channel notes](../src/channel-notes.ts)
-merge channels during normal releases. Unreadable legacy metadata is repaired
-before a normal run stops with `EWORKSPACECHANNELRETRY`; rerun so core reloads
-its tags without changing the frozen batch. Dry runs report the required repair
-without writing it.
+merge channels during normal releases and are written before core creates the
+coordinator tag. A coordinator tag without readable channels means release state
+was lost: verification fails with `EWORKSPACEJOURNAL` before any side effect,
+including in dry runs, instead of guessing channels.
 
 ## Credentials and provenance preserve the original release identity
 
