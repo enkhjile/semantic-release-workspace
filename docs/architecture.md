@@ -172,8 +172,12 @@ of tag progress for tag-only packages. Retained release notes are optional
 for older journals. All three schemas remain readable.
 
 Current branch journals attach to the repository's single root commit; completed
-archives attach to each source commit. Retain all release-state refs in backups
-and mirrors, alongside ordinary branches and tags:
+archives attach to each source commit. Recorded release commits must stay
+reachable from their branch. If the journal head, or with a changed root every
+recorded head for the branch, is unreachable, the history was rewritten:
+verification fails with `EWORKSPACEHISTORY` rather than replanning from
+manifests and reallocating published versions. Retain all release-state refs in
+backups and mirrors, alongside ordinary branches and tags:
 
 | Ref                                                                           | Purpose                              |
 | ----------------------------------------------------------------------------- | ------------------------------------ |
