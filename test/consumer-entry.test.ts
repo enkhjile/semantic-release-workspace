@@ -39,7 +39,7 @@ test('a packed plugin loads by its documented name through real semantic-release
   repo.commit('feat: add consumer package');
 
   // The compatibility matrix intentionally differs from the development runtime pin.
-  const packed = JSON.parse(
+  const output = JSON.parse(
     execFileSync(
       process.execPath,
       [
@@ -53,7 +53,9 @@ test('a packed plugin loads by its documented name through real semantic-release
       ],
       { cwd: project, env: repo.env, encoding: 'utf8' },
     ),
-  )[0];
+  );
+  // npm 12 keys pack output by package name; npm 11 returns an array.
+  const packed = Array.isArray(output) ? output[0] : Object.values(output)[0];
   const installed = join(repo.cwd, 'node_modules/semantic-release-workspace');
   mkdirSync(installed, { recursive: true });
   execFileSync('tar', [

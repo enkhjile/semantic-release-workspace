@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import { Writable } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import semanticRelease from 'semantic-release';
+import { semanticRelease } from './semantic-release.mjs';
 
 const [cwd, remote, settingsJson] = process.argv.slice(2);
 const settings = JSON.parse(settingsJson);

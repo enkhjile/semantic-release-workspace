@@ -635,7 +635,7 @@ releases nothing; subsequent attributed commits start the next prerelease cycle.
 Different prerelease identifiers retain separate histories and artifacts.
 
 Use one identifier containing a letter or hyphen (`alpha`, `rc`, `beta-test`).
-Dotted and numeric-only identifiers are rejected because semantic-release 25's
+Dotted and numeric-only identifiers are rejected because semantic-release's
 last-release lookup cannot reliably recover them. A workspace with any Python
 package accepts only `alpha`, `beta` and `rc`. Custom npm channels belong in
 `branches[].channel`: the default becomes `latest`, `next` stays `next`, and

@@ -103,12 +103,13 @@ retained artifacts/journals from the old system.
 Install compatible release tools in the repository root:
 
 ```sh
-npm install --save-dev 'semantic-release@^25.0.9' semantic-release-workspace
+npm install --save-dev 'semantic-release@^26.0.1' semantic-release-workspace
 ```
 
 For pnpm use `pnpm add -Dw`; for Yarn use `yarn add -D` (Yarn classic also needs
 `-W`), with the same package names and version requirement.
-Use the [supported Node runtime](../README.md#quick-start). Keep your workspace
+Use the [supported Node runtime](../README.md#quick-start); on Node.js 24, install
+`'semantic-release@^25.0.9'` instead. Keep your workspace
 definitions, source-controlled dependency requirements, and package-manager
 lockfile. Commit installation and configuration changes as `chore:` changes.
 
