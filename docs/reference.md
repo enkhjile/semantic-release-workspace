@@ -179,9 +179,9 @@ export default {
 By default, `feat:` releases a minor, `fix:`, `perf:` and reverts a patch, and
 breaking changes a major; documentation/chore-only changes do not release
 packages. Each package takes its strongest signal. Its baseline follows
-completed ancestor history or a newer reachable `npm/<name>@<version>`,
-`cargo/<name>@<version>` or `python/<normalized-name>@<version>` tag, then its
-declared version. For npm/Cargo, a package with no version starts at `1.0.0` on
+completed ancestor history or a newer `npm/<name>@<version>`,
+`cargo/<name>@<version>` or `python/<normalized-name>@<version>` tag released
+from this branch's history, then its declared version. For npm/Cargo, a package with no version starts at `1.0.0` on
 its first release (`1.0.0-<preid>.1` on a prerelease branch); invalid versions fail.
 Each package retains its own unreleased commits across other packages' batches.
 Inherited Cargo versions are planned independently and written into prepared
@@ -702,11 +702,48 @@ before any side effect instead of replanning versions from manifests.
   commits reachable unless they were rewritten too. To keep newer work, branch
   from the latest `workspace-v…` tag, commit the current tree on top as
   Conventional Commits, and push that as the release branch.
-- **If it cannot be restored**, for example after purging a leaked secret, the
-  plugin cannot carry its release state forward. Published versions stay
+- **If it cannot be restored**, for example after purging a leaked secret,
+  rebuild the release state on the rewritten history. Published versions stay
   published, but a batch pending at the time of the rewrite cannot be finished,
   and releases from before the rewrite cannot be promoted or retried through
-  the plugin. Rebuilding release state on rewritten history is not supported.
+  the plugin.
+
+To rebuild the primary release branch, pause releases and finish any pending batch
+first. Rewrite **every** release ref, not only the branch, so the coordinator
+tags, package tags and prepared commits move onto the new commits; with
+`git filter-repo`, rewrite a fresh mirror clone, which covers all refs by default.
+Keep the existing `workspace-v…` tags: deleting them would restart coordinator
+versions and collide with existing GitHub releases. Then, in a fresh clone of
+the rewritten branch:
+
+```sh
+git fetch origin '+refs/notes/*:refs/notes/*'
+
+# Archive the plugin's notes outside refs/notes; do not delete them.
+for ref in $(git for-each-ref --format='%(refname)' \
+  refs/notes/semantic-release-workspace refs/notes/semantic-release-0-workspace \
+  refs/notes/workspace-release-branches refs/notes/workspace-release-history \
+  refs/notes/workspace-release-channels); do
+  git push origin "$ref:refs/workspace-release-archive/${ref#refs/}"
+  git push origin ":$ref"
+  git update-ref -d "$ref"
+done
+
+# Record the latest coordinator tag as the completed baseline.
+tag=$(git tag --merged HEAD --list 'workspace-v*' --sort=-v:refname | head -n 1)
+head=$(git rev-parse "$tag^{commit}")
+root=$(git rev-list --max-parents=0 HEAD)
+printf '{"schemaVersion":1,"branch":"main","status":"complete","head":"%s","baseHead":null,"batchTag":"%s"}' "$head" "$tag" |
+  git notes --ref=refs/notes/semantic-release-workspace add -f -F - "$root"
+printf '{"channels":[null]}' |
+  git notes --ref=refs/notes/semantic-release-0-workspace add -f -F - "$head"
+git push origin refs/notes/semantic-release-workspace refs/notes/semantic-release-0-workspace
+```
+
+Use your primary release branch name in `branch`; other branches are not
+covered by this procedure. Package baselines then come
+from the rewritten package tags, and commits after the baseline tag are
+analyzed normally. Check the next release with `--dry-run` before publishing.
 
 Back up **all Git notes** and **`refs/semantic-release-workspace/*`**, together with
 ordinary package/coordinator tags. Standard clones or mirrors may need explicit
