@@ -185,10 +185,6 @@ export async function createVersionPlan(
       dependencyUpdates: [],
     });
   }
-  const legacyPending =
-    current.journal?.status === 'pending' &&
-    current.journal.planning !== undefined &&
-    current.journal.planning.plan.dependencyPolicy === undefined;
   const coordinated = coordinateDependencies(inventory, packages, workspace);
   checkPackageBranches(
     context,
@@ -234,11 +230,7 @@ export async function createVersionPlan(
     baseHead: baseline(current),
     packages,
     groups: coordinated.groups,
-    ...(!legacyPending
-      ? {
-          dependencyPolicy: 'independent' as const,
-        }
-      : {}),
+    dependencyPolicy: 'independent',
   };
   if (
     current.journal?.status === 'pending' &&
