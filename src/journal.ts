@@ -292,6 +292,11 @@ export async function snapshot(
     }
   }
   if (!journal) {
+    const own = [...history, ...reservations].filter(
+      (entry) => entry.branch === context.branch.name,
+    );
+    if (own.length && !(await anyReachable(context, own, head)))
+      throw rewrittenHistory();
     if (
       (!remoteRefs.length ||
         history.some((entry) => entry.branch === context.branch.name)) &&
@@ -309,6 +314,7 @@ export async function snapshot(
       'EWORKSPACECONFIG',
     );
   }
+  if (!(await reachable(context, journal.head, head))) throw rewrittenHistory();
   if (journal.status === 'pending' && journal.head !== head) {
     throw new SemanticReleaseError(
       `Workspace batch at ${journal.head} is unfinished.`,
@@ -331,7 +337,6 @@ export async function snapshot(
       'EWORKSPACEJOURNAL',
     );
   }
-  await git(context, 'merge-base', '--is-ancestor', journal.head, head);
   if (journal.baseHead)
     await git(
       context,
@@ -341,6 +346,39 @@ export async function snapshot(
       journal.head,
     );
   return { anchor, head, journal, history, reservations };
+}
+
+// Recorded release commits leave the branch only when its history was
+// rewritten. Replanning from manifests would reallocate published versions.
+function rewrittenHistory(): SemanticReleaseError {
+  return new SemanticReleaseError(
+    'Workspace release history was rewritten: recorded release commits are no longer reachable from this branch.',
+    'EWORKSPACEHISTORY',
+    'Restore the original release history. If it cannot be restored, rebuild the release state before releasing.',
+  );
+}
+
+async function reachable(
+  context: GitContext,
+  commit: string,
+  head: string,
+): Promise<boolean> {
+  try {
+    await executeGit(context, ['merge-base', '--is-ancestor', commit, head]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function anyReachable(
+  context: GitContext,
+  entries: Journal[],
+  head: string,
+): Promise<boolean> {
+  for (const entry of entries)
+    if (await reachable(context, entry.head, head)) return true;
+  return false;
 }
 
 export function baseline(current: Snapshot): string | null {

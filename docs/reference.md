@@ -693,6 +693,21 @@ visible.
 Published versions are irreversible: recovery completes remaining work without
 rolling back registry releases.
 
+Do not rewrite or force-push released history on a release branch. Journals,
+completed history and retained refs record source commit SHAs, so a rewrite
+detaches them. The next run, including a dry run, fails with `EWORKSPACEHISTORY`
+before any side effect instead of replanning versions from manifests.
+- **Restore the old history when it still exists.** Coordinator tags,
+  `refs/semantic-release-workspace/prepared/*` and other clones keep released
+  commits reachable unless they were rewritten too. To keep newer work, branch
+  from the latest `workspace-v…` tag, commit the current tree on top as
+  Conventional Commits, and push that as the release branch.
+- **If it cannot be restored**, for example after purging a leaked secret, the
+  plugin cannot carry its release state forward. Published versions stay
+  published, but a batch pending at the time of the rewrite cannot be finished,
+  and releases from before the rewrite cannot be promoted or retried through
+  the plugin. Rebuilding release state on rewritten history is not supported.
+
 Back up **all Git notes** and **`refs/semantic-release-workspace/*`**, together with
 ordinary package/coordinator tags. Standard clones or mirrors may need explicit
 refspecs to preserve these namespaces. Do not delete journals to bypass a pending
