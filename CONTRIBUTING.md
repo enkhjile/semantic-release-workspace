@@ -28,8 +28,9 @@ The runtime floors include the [November 2026 Node security fixes](https://nodej
 Node 25 and older Node 26 releases are excluded.
 
 The full test suite also needs Git, npm, jq, OpenSSL, stable Rust with Cargo,
-uv 0.13.9, and Python 3.15.2 on `PATH`. CI installs these before integration
-testing; local tests need the same tools. See the [Rust installation guide](https://www.rust-lang.org/tools/install).
+uv 0.13.9, and Python 3.15.2 on `PATH`. CI installs Rust, uv and Python before
+integration testing; Git, jq and OpenSSL come from the runner image, and npm from
+the pinned dev dependency. Local tests need the same tools. See the [Rust installation guide](https://www.rust-lang.org/tools/install).
 
 ## Development commands
 
@@ -55,7 +56,8 @@ pnpm exec vitest run --project integration test/publication.test.ts --maxWorkers
 ```
 
 Vitest projects in `vitest.config.ts` separate unit and integration tests.
-Unit tests are pure in-memory coordination and manifest editing.
+Unit tests are pure in-memory checks, such as coordination, manifest editing,
+journal and configuration validation, and Python version handling.
 Tests using filesystem fixtures, Git, native packaging, or local servers belong
 to integration. New test files default to integration so they cannot silently
 fall outside CI; add genuinely pure files to the unit list when appropriate.
@@ -90,7 +92,7 @@ pnpm pack
 Then install it in a disposable consumer repository, replacing the path:
 
 ```sh
-npm install --save-dev 'semantic-release@^25.0.9' /absolute/path/to/semantic-release-workspace-0.0.0-development.tgz
+npm install --save-dev 'semantic-release@^26.0.1' /absolute/path/to/semantic-release-workspace-0.0.0-development.tgz
 ```
 
 Use local registry fixtures for publication tests. Remove the generated tarball
@@ -109,9 +111,9 @@ when finished.
   behavior, and include relevant validation. Maintainers promote reviewed changes
   directly to `release` for stable publication.
 
-Use Conventional Commits for commits and squash-merge PR titles: `fix:` requests
-a patch release, `feat:` a minor release, and a `BREAKING CHANGE:` footer a major
-release. `chore:`, `docs:`, and `test:` do not release by default.
+Use Conventional Commits for commits and squash-merge PR titles: `fix:`, `perf:`
+and reverts request a patch release, `feat:` a minor release, and a
+`BREAKING CHANGE:` footer a major release. `chore:`, `docs:`, and `test:` do not release by default.
 
 If you use AI tools, you remain responsible for understanding and reviewing the
 change, checking its correctness, running appropriate tests, and ensuring you
@@ -131,8 +133,13 @@ The [CI workflow](.github/workflows/ci.yml) uses native path filters to skip PRs
 and `main`/`release` pushes changing only root `README.md`, `CONTRIBUTING.md`,
 `AGENTS.md`, or Markdown under `docs/`. Mixed code/docs changes run CI.
 [Full verification](.github/workflows/verify.yml) runs lint, types, build, unit
-tests, all integration tests and packaging on minimum, project and latest stable
-Node. Manual runs always perform full verification. Ordinary feature branch
+tests, all integration tests and packaging on the minimum supported Node (the
+first version in `engines.node`), the project runtime (`devEngines.runtime`) and
+`node@latest`. Today these are Node 24.22.3, which runs the tests against
+semantic-release 25 (the `semantic-release-25` dev dependency), and Node 26.13.1
+and the latest Node, which run them against semantic-release 26. The release
+jobs use the project runtime, because semantic-release 26 needs Node 26.13+.
+Manual runs always perform full verification. Ordinary feature branch
 pushes do not duplicate PR runs; open a draft PR for feedback.
 
 The npm trusted publisher is bound to `ci.yml`; changing that filename requires
@@ -156,8 +163,9 @@ containing no unreleased changes does not request another release.
 Documentation commits do not trigger a version by default. npm updates the package
 README only when a new version is published. To ship a README update immediately,
 use an intentional patch-triggering commit such as
-`fix(docs): update the published npm README`; otherwise include it in the next
-functional release.
+`fix(docs): update the published npm README`. Because docs-only pushes start no
+CI, promote it to `release` and then run the workflow manually on `release`;
+otherwise include it in the next functional release.
 
 The npm plugin enables `npmPublish` only when `GITHUB_REF` equals
 `refs/heads/release`; an unset ref also disables npm publication. Use the

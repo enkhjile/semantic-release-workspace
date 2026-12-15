@@ -1,5 +1,5 @@
 import type { VerifyConditionsContext } from 'semantic-release';
-import { executeGit, git, type Snapshot } from './journal.js';
+import { executeGit, git } from './journal.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
@@ -97,46 +97,21 @@ export async function recordChannels(
   await git(context, 'push', '--', repository, `${ref}:${ref}`);
 }
 
-// Core has already loaded its tag list before verifyConditions. Repair persisted
-// legacy metadata, then stop so a fresh invocation can reload the fixed notes.
-export async function repairChannels(
-  context: VerifyConditionsContext,
-  current: Snapshot,
-): Promise<void> {
+// Core reads the first `refs/notes/semantic-release*` note on a tagged commit.
+// Without the plugin's channel note, a coordinator tag on the root commit reads
+// the primary journal instead. That is lost release state: restore it, never guess.
+export function assertChannels(context: VerifyConditionsContext): void {
   if (!('tags' in context.branch) || !Array.isArray(context.branch.tags))
     return;
-  const repairs: { head: string; channel: string | null }[] = [];
-  for (const tag of context.branch.tags) {
+  for (const tag of context.branch.tags)
     if (
-      !record(tag) ||
-      typeof tag.gitTag !== 'string' ||
-      !tag.gitTag.startsWith('workspace-v') ||
-      Array.isArray(tag.channels)
+      record(tag) &&
+      typeof tag.gitTag === 'string' &&
+      tag.gitTag.startsWith('workspace-v') &&
+      !Array.isArray(tag.channels)
     )
-      continue;
-    const owner = [...current.history, ...current.reservations].find(
-      (entry) => entry.batchTag === tag.gitTag,
-    );
-    if (!owner)
       releaseError(
-        'Cannot repair coordinator channels without the owning release journal.',
+        `Coordinator tag ${tag.gitTag} has no readable channel note. Restore ${ref} from a backup before releasing.`,
         'EWORKSPACEJOURNAL',
       );
-    repairs.push({
-      head: owner.head,
-      channel: owner.planning?.plan.release?.channel ?? null,
-    });
-  }
-  if (!repairs.length) return;
-  if (context.options.dryRun)
-    releaseError(
-      'Legacy coordinator channel metadata needs repair. Run the release without dry-run, then rerun it to continue the frozen batch.',
-      'EWORKSPACECHANNELRETRY',
-    );
-  for (const { head, channel } of repairs)
-    await recordChannels(context, head, channel);
-  releaseError(
-    'Coordinator channel metadata repaired. Rerun the release to reload it and continue the frozen batch.',
-    'EWORKSPACECHANNELRETRY',
-  );
 }

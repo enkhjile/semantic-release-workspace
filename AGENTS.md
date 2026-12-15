@@ -49,10 +49,7 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, commands and PR policy;
 ## Release safety and cleanup
 
 - `main` creates `vX.Y.Z-main.N` tags and GitHub prereleases without npm publishing;
-  `release` publishes stable versions to npm. Promote
-  `main` → `release`, then backmerge `release` → `main`, using merge commits
-  to preserve release ancestry.
-
+  `release` publishes stable versions to npm.
 - Routine tests must not publish publicly or use real credentials. Live publication,
   release-branch merges and destructive remote cleanup need explicit authorization.
   Use designated test packages and maintainer-approved publication scope.
@@ -62,8 +59,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md) for setup, commands and PR policy;
   release-state writes. Serialize consumer releases across all branches.
 - Retry pending batches from the same source/configuration with frozen versions
   and bytes. Never delete journals, rewrite tags or re-sign artifacts to bypass
-  recovery. Preserve all documented release refs. Promote/backmerge release
-  branches with merge commits so their ancestry survives.
+  recovery. Preserve all documented release refs. Promote `main` → `release`,
+  then backmerge `release` → `main`, with merge commits so their ancestry survives.
 - Remove task-created temporary clones, tarballs, build targets and local servers
   after verification. Preserve user files, shared caches, other checkouts and
   release refs. Do not treat published versions as temporary files.

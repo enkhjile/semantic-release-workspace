@@ -866,7 +866,7 @@ test('a release from the feature root commit does not shadow semantic-release ch
   expect(result.result).toMatchObject({ nextRelease: { version: '1.0.1' } });
 });
 
-test('legacy root pending releases repair channel notes without republishing or changing the frozen plan', async () => {
+test('a lost coordinator channel note fails before release side effects', async () => {
   const repo = workspace();
   const service = await registry();
   const root = repo.git(
@@ -879,80 +879,11 @@ test('legacy root pending releases repair channel notes without republishing or 
   repo.git(repo.cwd, 'reset', '--hard', root);
   repo.git(repo.cwd, 'push', '--force', 'origin', 'main');
   const settings = {
-    env: service.env,
-    pluginConfig: { publish: true, npm: { registry: service.url } },
-  };
-  expect(repo.run({ ...settings, failure: 'publish' }).ok).toBe(false);
-  const raw = () =>
-    repo.git(
-      repo.remote,
-      'notes',
-      '--ref=refs/notes/semantic-release-workspace',
-      'show',
-      root,
-    );
-  const frozen = raw();
-  const uploads = service.state().uploads;
-  for (const directory of [repo.cwd, repo.remote]) {
-    repo.git(
-      directory,
-      'update-ref',
-      '-d',
-      'refs/notes/semantic-release-0-workspace',
-    );
-    repo.git(
-      directory,
-      'update-ref',
-      '-d',
-      `refs/notes/semantic-release-${JSON.parse(frozen).batchTag}`,
-    );
-  }
-  const before = repo.refs();
-  const clone = repo.clone();
-  let result = repo.run({ ...settings, dryRun: true }, clone);
-  expect(result.ok).toBe(false);
-  expect(result.codes).toContain('EWORKSPACECHANNELRETRY');
-  expect(repo.refs()).toBe(before);
-  expect(raw()).toBe(frozen);
-  result = repo.run(settings, clone);
-  expect(result.ok).toBe(false);
-  expect(result.codes).toContain('EWORKSPACECHANNELRETRY');
-  expect(raw()).toBe(frozen);
-  expect(service.state().uploads).toEqual(uploads);
-  result = repo.run(settings, clone);
-  expect(result.ok, result.logs).toBe(true);
-  expect(service.state().uploads).toEqual(uploads);
-  expect(JSON.parse(raw()).planning.plan).toEqual(
-    JSON.parse(frozen).planning.plan,
-  );
-  expect(JSON.parse(raw()).status).toBe('complete');
-});
-
-test('legacy channel repair does not preempt maintenance promotion of a different branch release', async () => {
-  const repo = workspace();
-  const service = await registry();
-  const root = repo.git(
-    repo.cwd,
-    'commit-tree',
-    'HEAD^{tree}',
-    '-m',
-    'feat: first packages',
-  );
-  repo.git(repo.cwd, 'reset', '--hard', root);
-  repo.git(repo.cwd, 'push', '--force', 'origin', 'main');
-  const settings = {
-    branches: ['1.x', 'main'],
     env: service.env,
     pluginConfig: { publish: true, npm: { registry: service.url } },
   };
   let result = repo.run(settings);
   expect(result.ok, result.logs).toBe(true);
-  checkout(repo, '1.x');
-  repo.git(repo.cwd, 'checkout', 'main');
-  change(repo, 'feat: new API\n\nBREAKING CHANGE: new API');
-  result = repo.run(settings);
-  expect(result.ok, result.logs).toBe(true);
-  const uploads = service.state().uploads;
   for (const directory of [repo.cwd, repo.remote])
     repo.git(
       directory,
@@ -960,27 +891,14 @@ test('legacy channel repair does not preempt maintenance promotion of a differen
       '-d',
       'refs/notes/semantic-release-0-workspace',
     );
-  const clone = repo.clone('1.x');
-  result = repo.run(settings, clone);
-  expect(result.codes, result.logs).toContain('EWORKSPACECHANNELRETRY');
-  const channels = () =>
-    JSON.parse(
-      repo.git(
-        repo.remote,
-        'notes',
-        '--ref=refs/notes/semantic-release-0-workspace',
-        'show',
-        root,
-      ),
-    ).channels;
-  expect(channels()).toEqual([null]);
-  expect(service.state().npmTags.lib['release-1.x']).toBeUndefined();
-  result = repo.run(settings, clone);
-  expect(result.ok, result.logs).toBe(true);
-  expect(service.state().npmTags.lib).toEqual({
-    latest: '2.0.0',
-    'release-1.x': '1.1.0',
-  });
-  expect(channels()).toEqual([null, '1.x']);
-  expect(service.state().uploads).toEqual(uploads);
+  const before = repo.refs();
+  const uploads = service.state().uploads;
+  const clone = repo.clone();
+  for (const dryRun of [true, false]) {
+    result = repo.run({ ...settings, dryRun }, clone);
+    expect(result.ok).toBe(false);
+    expect(result.codes, result.logs).toContain('EWORKSPACEJOURNAL');
+    expect(repo.refs()).toBe(before);
+    expect(service.state().uploads).toEqual(uploads);
+  }
 });

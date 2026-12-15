@@ -36,6 +36,7 @@ export interface Snapshot {
   anchor: string;
   head: string;
   journal: Journal | undefined;
+  prepared: Set<string>;
 }
 
 export interface GitContext {
@@ -223,6 +224,15 @@ export async function snapshot(
     repositoryUrl,
     legacyRef,
     'refs/notes/workspace-release-*',
+    'refs/semantic-release-workspace/prepared/*',
+  );
+  const prepared = new Set(
+    advertised
+      .split('\n')
+      .filter((line) =>
+        line.includes('\trefs/semantic-release-workspace/prepared/'),
+      )
+      .map((line) => line.split('\t')[0] as string),
   );
   const remoteRefs = advertised
     .split('\n')
@@ -292,16 +302,20 @@ export async function snapshot(
     }
   }
   if (!journal) {
+    const owned = (entry: Journal) => entry.branch === context.branch.name;
+    const ownHistory = history.filter(owned);
+    const own = [...ownHistory, ...reservations.filter(owned)];
+    if (own.length && !(await anyReachable(context, own, head)))
+      throw rewrittenHistory();
     if (
-      (!remoteRefs.length ||
-        history.some((entry) => entry.branch === context.branch.name)) &&
+      (!remoteRefs.length || ownHistory.length) &&
       (await git(context, 'tag', '--merged', head, '--list', 'workspace-v*'))
     )
       throw new SemanticReleaseError(
         'Workspace batch tags exist but their completion journal is missing.',
         'EWORKSPACEJOURNAL',
       );
-    return { anchor, head, journal, history, reservations };
+    return { anchor, head, journal, history, reservations, prepared };
   }
   if (journal.branch !== context.branch.name) {
     throw new SemanticReleaseError(
@@ -309,6 +323,7 @@ export async function snapshot(
       'EWORKSPACECONFIG',
     );
   }
+  if (!(await reachable(context, journal.head, head))) throw rewrittenHistory();
   if (journal.status === 'pending' && journal.head !== head) {
     throw new SemanticReleaseError(
       `Workspace batch at ${journal.head} is unfinished.`,
@@ -331,7 +346,6 @@ export async function snapshot(
       'EWORKSPACEJOURNAL',
     );
   }
-  await git(context, 'merge-base', '--is-ancestor', journal.head, head);
   if (journal.baseHead)
     await git(
       context,
@@ -340,7 +354,40 @@ export async function snapshot(
       journal.baseHead,
       journal.head,
     );
-  return { anchor, head, journal, history, reservations };
+  return { anchor, head, journal, history, reservations, prepared };
+}
+
+// Recorded release commits leave the branch only when its history was
+// rewritten. Replanning from manifests would reallocate published versions.
+function rewrittenHistory(): SemanticReleaseError {
+  return new SemanticReleaseError(
+    'Workspace release history was rewritten: recorded release commits are no longer reachable from this branch.',
+    'EWORKSPACEHISTORY',
+    'Restore the original release history. If it cannot be restored, rebuild the release state before releasing.',
+  );
+}
+
+async function reachable(
+  context: GitContext,
+  commit: string,
+  head: string,
+): Promise<boolean> {
+  try {
+    await executeGit(context, ['merge-base', '--is-ancestor', commit, head]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function anyReachable(
+  context: GitContext,
+  entries: Journal[],
+  head: string,
+): Promise<boolean> {
+  for (const entry of entries)
+    if (await reachable(context, entry.head, head)) return true;
+  return false;
 }
 
 export function baseline(current: Snapshot): string | null {

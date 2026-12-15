@@ -1,6 +1,6 @@
 import { Writable } from 'node:stream';
-import semanticRelease from 'semantic-release';
 import config from '../../release.config.mjs';
+import { semanticRelease } from './semantic-release.mjs';
 
 const [cwd, repositoryUrl, dryRun] = process.argv.slice(2);
 let logs = '';

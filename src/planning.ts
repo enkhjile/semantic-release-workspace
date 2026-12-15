@@ -13,7 +13,13 @@ import {
 } from './branches.js';
 import { coordinateDependencies } from './dependencies.js';
 import { discoverWorkspaces, tagOnlyIds } from './discovery.js';
-import { baseline, git, readCommits, snapshot } from './journal.js';
+import {
+  baseline,
+  type GitContext,
+  git,
+  readCommits,
+  snapshot,
+} from './journal.js';
 import {
   type PackagePlan,
   type PackageVersion,
@@ -63,9 +69,6 @@ export async function createVersionPlan(
     : undefined;
   const cargo = rawCargo === undefined ? {} : parse(rawCargo);
   const workspace = record(cargo.workspace) ? cargo.workspace : {};
-  const tags = (await git(context, 'tag', '--merged', current.head, '--list'))
-    .split('\n')
-    .filter(Boolean);
   const eligible = (version: string) =>
     !prerelease(version) ||
     (branchType(context) === 'prerelease' &&
@@ -75,6 +78,12 @@ export async function createVersionPlan(
   const ancestors = new Set(
     (await git(context, 'rev-list', '--topo-order', current.head)).split('\n'),
   );
+  const allTags = await readTags(context);
+  // A frozen pending batch replans against its recorded baselines.
+  const tags =
+    current.journal?.status === 'pending' && current.journal.planning
+      ? new Map<string, string>()
+      : releasedTags(allTags, ancestors, current.prepared);
   const versions = new Map<string, PackageVersion>();
   for (const entry of completed) {
     if (!ancestors.has(entry.head)) continue;
@@ -110,7 +119,7 @@ export async function createVersionPlan(
     let taggedVersion = previous?.version;
     let tagHead = previous?.head;
     const prefix = `${pkg.ecosystem}/${pkg.name}@`;
-    for (const tag of tags) {
+    for (const [tag, source] of tags) {
       if (!tag.startsWith(prefix)) continue;
       const candidate = tag.slice(prefix.length);
       if (
@@ -126,7 +135,7 @@ export async function createVersionPlan(
         )
       ) {
         taggedVersion = candidate;
-        tagHead = await git(context, 'rev-parse', `refs/tags/${tag}^{commit}`);
+        tagHead = source;
       }
     }
     if (taggedVersion && tagHead) {
@@ -188,17 +197,18 @@ export async function createVersionPlan(
     current.reservations,
     ancestors,
   );
-  const allocatedTags = new Set(
-    (await git(context, 'tag', '--list')).split('\n'),
-  );
+  const prepared =
+    current.journal?.status === 'pending'
+      ? current.journal.execution?.prepared
+      : undefined;
   for (const pkg of packages) {
     if (!pkg.nextVersion || !receivesTag(pkg)) continue;
     const prefix = `${pkg.ecosystem}/${pkg.name}@`;
     const expectedTag = `${prefix}${pkg.nextVersion}`;
-    let tags = allocatedTags.has(expectedTag) ? [expectedTag] : [];
+    let tags = allTags.has(expectedTag) ? [expectedTag] : [];
     if (pkg.ecosystem === 'python') {
       const nextVersion = comparableVersion(pkg.id, pkg.nextVersion);
-      tags = [...allocatedTags].filter((tag) => {
+      tags = [...allTags.keys()].filter((tag) => {
         if (!tag.startsWith(prefix)) return false;
         const version = tag.slice(prefix.length);
         return (
@@ -208,15 +218,7 @@ export async function createVersionPlan(
       });
     }
     for (const tag of tags) {
-      const prepared =
-        current.journal?.status === 'pending'
-          ? current.journal.execution?.prepared
-          : undefined;
-      if (
-        !prepared ||
-        (await git(context, 'rev-parse', `refs/tags/${tag}^{commit}`)) !==
-          prepared
-      )
+      if (!prepared || allTags.get(tag)?.commit !== prepared)
         throw new SemanticReleaseError(
           `Package tag already allocates ${pkg.id}@${pkg.nextVersion}.`,
           'EWORKSPACETAG',
@@ -258,6 +260,50 @@ export async function createVersionPlan(
     dependencyRanges: [],
   };
 }
+
+interface TagTarget {
+  commit: string | undefined;
+  parent: string | undefined;
+}
+
+// Lists every tag with the commit it peels to and that commit's first parent.
+async function readTags(context: GitContext): Promise<Map<string, TagTarget>> {
+  const tags = new Map<string, TagTarget>();
+  const refs = await git(
+    context,
+    'for-each-ref',
+    '--format=%(refname:strip=2)%09%(objecttype)%09%(objectname)%09%(parent)%09%(*objecttype)%09%(*objectname)%09%(*parent)',
+    'refs/tags',
+  );
+  for (const line of refs.split('\n').filter(Boolean)) {
+    const [tag = '', type, object, parents, peeledType, peeled, peeledParents] =
+      line.split('\t');
+    const direct = type === 'commit';
+    tags.set(tag, {
+      commit: direct ? object : peeledType === 'commit' ? peeled : undefined,
+      parent: (direct ? parents : peeledParents)?.split(' ')[0] || undefined,
+    });
+  }
+  return tags;
+}
+
+// Maps each tag released from this branch's history to its source commit.
+// Seeded baselines tag a source commit; plugin package tags point at a
+// recorded prepared commit whose first parent is the source.
+function releasedTags(
+  tags: Map<string, TagTarget>,
+  ancestors: Set<string>,
+  prepared: Set<string>,
+): Map<string, string> {
+  const released = new Map<string, string>();
+  for (const [tag, { commit, parent }] of tags) {
+    if (commit && ancestors.has(commit)) released.set(tag, commit);
+    else if (commit && prepared.has(commit) && parent && ancestors.has(parent))
+      released.set(tag, parent);
+  }
+  return released;
+}
+
 export function planNotes(plan: ReleasePlan, publish = false): string {
   return [
     '# Workspace version plan',
