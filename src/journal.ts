@@ -36,6 +36,7 @@ export interface Snapshot {
   anchor: string;
   head: string;
   journal: Journal | undefined;
+  prepared: Set<string>;
 }
 
 export interface GitContext {
@@ -223,6 +224,15 @@ export async function snapshot(
     repositoryUrl,
     legacyRef,
     'refs/notes/workspace-release-*',
+    'refs/semantic-release-workspace/prepared/*',
+  );
+  const prepared = new Set(
+    advertised
+      .split('\n')
+      .filter((line) =>
+        line.includes('\trefs/semantic-release-workspace/prepared/'),
+      )
+      .map((line) => line.split('\t')[0] as string),
   );
   const remoteRefs = advertised
     .split('\n')
@@ -292,21 +302,20 @@ export async function snapshot(
     }
   }
   if (!journal) {
-    const own = [...history, ...reservations].filter(
-      (entry) => entry.branch === context.branch.name,
-    );
+    const owned = (entry: Journal) => entry.branch === context.branch.name;
+    const ownHistory = history.filter(owned);
+    const own = [...ownHistory, ...reservations.filter(owned)];
     if (own.length && !(await anyReachable(context, own, head)))
       throw rewrittenHistory();
     if (
-      (!remoteRefs.length ||
-        history.some((entry) => entry.branch === context.branch.name)) &&
+      (!remoteRefs.length || ownHistory.length) &&
       (await git(context, 'tag', '--merged', head, '--list', 'workspace-v*'))
     )
       throw new SemanticReleaseError(
         'Workspace batch tags exist but their completion journal is missing.',
         'EWORKSPACEJOURNAL',
       );
-    return { anchor, head, journal, history, reservations };
+    return { anchor, head, journal, history, reservations, prepared };
   }
   if (journal.branch !== context.branch.name) {
     throw new SemanticReleaseError(
@@ -345,7 +354,7 @@ export async function snapshot(
       journal.baseHead,
       journal.head,
     );
-  return { anchor, head, journal, history, reservations };
+  return { anchor, head, journal, history, reservations, prepared };
 }
 
 // Recorded release commits leave the branch only when its history was

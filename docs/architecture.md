@@ -57,7 +57,12 @@ paths can affect every package. Each package retains its own unreleased history,
 even when another package completes a batch in the meantime.
 
 [Planning](../src/planning.ts) selects eligible completed ancestor versions and
-reachable package tags before falling back to declared manifest versions.
+released package tags before falling back to declared manifest versions. A tag
+counts when it points at a source commit on the branch (seeded baselines) or at
+a recorded prepared commit (`refs/semantic-release-workspace/prepared/*`)
+whose first parent is one. A frozen pending batch skips the
+tag scan and replans against its recorded baselines. Prepared tags
+let a rebuilt journal recover baselines after an unrecoverable history rewrite.
 [Dependency ordering](../src/dependencies.ts) orders selected releases without
 selecting dependents or increasing their release types. Explicit npm and Cargo
 requirements remain as committed, even when both packages release together.
