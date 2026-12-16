@@ -186,7 +186,7 @@ The GitHub plugin keeps releases enabled while limiting issue/PR automation:
 | `addReleases: false`           | Do not append other publishing plugins' links to the release body. |
 
 GitHub releases still contain generated release notes. See the
-[GitHub plugin options](https://github.com/semantic-release/github/tree/v12.0.10#options).
+[GitHub plugin options](https://github.com/semantic-release/github/tree/v13.0.0#options).
 Both release jobs grant `contents: write` for GitHub releases and supply
 `GITHUB_TOKEN`. Only the stable `release` job grants `id-token: write` for npm
 OIDC; the `main` prerelease job has no OIDC permission.
