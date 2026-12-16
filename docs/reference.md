@@ -331,9 +331,8 @@ export default {
     [
       '@semantic-release/github',
       {
-        successComment: false,
-        failComment: false,
-        failTitle: false,
+        successCommentCondition: false,
+        failCommentCondition: false,
         releasedLabels: false,
         addReleases: false,
       },

@@ -103,6 +103,7 @@ test('official GitHub plugin publishes one aggregate alpha release and leaves dr
 
   const released = run(repo);
   expect(released.ok, released.logs).toBe(true);
+  expect(released.logs).not.toContain('DEPRECATION');
   const writes = released.requests.filter(
     (request: { method: string }) => request.method !== 'GET',
   );
