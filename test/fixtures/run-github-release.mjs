@@ -82,9 +82,8 @@ try {
           fileURLToPath(import.meta.resolve('@semantic-release/github')),
           {
             githubApiUrl: apiUrl,
-            successComment: false,
-            failComment: false,
-            failTitle: false,
+            successCommentCondition: false,
+            failCommentCondition: false,
             releasedLabels: false,
             addReleases: false,
           },

@@ -109,59 +109,35 @@ test('npm packages a manual dependency upgrade without waiting for registry visi
   ).toEqual({ 'visibility-core': '=1.1.0' });
 });
 
-test.each([false, true])(
-  'real semantic-release repairs hidden upload tags in a fresh clone (legacy receipt: %s)',
-  async (legacy) => {
-    const { repo, service, settings, packs } = await setup();
-    const refs = repo.refs();
-    expect(repo.run({ ...settings, dryRun: true }).ok).toBe(true);
-    expect(repo.refs()).toBe(refs);
-    expect(service.state().uploads).toEqual([]);
-    const hook = join(repo.remote, 'hooks/update');
-    writeFileSync(
-      hook,
-      '#!/bin/sh\ncase "$1" in refs/tags/npm/*) exit 1;; esac\n',
-    );
-    chmodSync(hook, 0o755);
-    service.control('hide-npm');
-    expect(repo.run(settings).ok).toBe(false);
-    const entry = repo.state().execution.packages[0];
-    expect(entry).toMatchObject({
-      intent: true,
-      published: true,
-      tagged: false,
-    });
-    if (legacy) {
-      const pending = repo.state();
-      pending.execution.packages[0].published = false;
-      pending.execution.packages[0].acknowledged = true;
-      repo.git(
-        repo.remote,
-        'notes',
-        '--ref=refs/notes/semantic-release-workspace',
-        'add',
-        '-f',
-        '-m',
-        JSON.stringify(pending),
-        repo.git(repo.cwd, 'rev-list', '--max-parents=0', 'HEAD'),
-      );
-      expect(repo.state().execution.packages[0]).toMatchObject({
-        published: false,
-        acknowledged: true,
-      });
-    }
-    unlinkSync(hook);
-    const retry = repo.run(settings, repo.clone());
-    expect(retry.ok, retry.logs).toBe(true);
-    expect(repo.state().status).toBe('complete');
-    expect(repo.state().execution.packages[0].artifact).toEqual(entry.artifact);
-    expect(service.state().uploads).toEqual(['npm:visibility-core@1.1.0']);
-    expect(service.state().npmVisibilityReads?.['visibility-core'] ?? 0).toBe(
-      0,
-    );
-    expect(packs()).toBe('pack\n');
-  },
-);
+test('real semantic-release repairs hidden upload tags in a fresh clone', async () => {
+  const { repo, service, settings, packs } = await setup();
+  const refs = repo.refs();
+  expect(repo.run({ ...settings, dryRun: true }).ok).toBe(true);
+  expect(repo.refs()).toBe(refs);
+  expect(service.state().uploads).toEqual([]);
+  const hook = join(repo.remote, 'hooks/update');
+  writeFileSync(
+    hook,
+    '#!/bin/sh\ncase "$1" in refs/tags/npm/*) exit 1;; esac\n',
+  );
+  chmodSync(hook, 0o755);
+  service.control('hide-npm');
+  expect(repo.run(settings).ok).toBe(false);
+  const entry = repo.state().execution.packages[0];
+  expect(entry).toMatchObject({
+    intent: true,
+    published: true,
+    tagged: false,
+  });
+  unlinkSync(hook);
+  const retry = repo.run(settings, repo.clone());
+  expect(retry.ok, retry.logs).toBe(true);
+  expect(repo.state().status).toBe('complete');
+  expect(repo.state().execution.packages[0].artifact).toEqual(entry.artifact);
+  expect(service.state().uploads).toEqual(['npm:visibility-core@1.1.0']);
+  expect(service.state().npmVisibilityReads?.['visibility-core'] ?? 0).toBe(0);
+  expect(packs()).toBe('pack\n');
+});
 
 test('real semantic-release rejects a conflicting registry integrity after a hidden upload', async () => {
   const { repo, service, settings, packs } = await setup();

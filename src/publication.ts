@@ -343,7 +343,7 @@ export async function preparePublication(
   const retained = await retainedArtifacts(context, planning, execution);
   // A foreign version should be rejected before starting an irreversible batch.
   for (const entry of execution.packages) {
-    if (entry.published || entry.acknowledged) continue;
+    if (entry.published) continue;
     const pkg = planning.plan.packages.find((pkg) => pkg.id === entry.id);
     if (!pkg)
       return releaseError(
@@ -527,7 +527,7 @@ export async function publishPackages(
         entry.destination.ecosystem === 'npm'
           ? entry.artifact.integrity
           : entry.artifact.sha256;
-      if (!entry.published && !entry.acknowledged) {
+      if (!entry.published) {
         const found = await probe(
           context,
           entry.destination,

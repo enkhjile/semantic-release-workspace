@@ -75,6 +75,7 @@ test.each([
       const result = repo.run({ dryRun }, clone);
       expect(result.ok, result.logs).toBe(false);
       expect(result.codes, result.logs).toContain('EWORKSPACEHISTORY');
+      expect(result.logs).toContain('Workspace release history was rewritten');
       expect(repo.refs()).toBe(before);
     }
   },
@@ -173,6 +174,7 @@ test.each(['kept', 'rewritten'])(
     expect(repo.git(work, 'ls-files')).not.toContain('secret.txt');
     result = repo.run({ ...settings, dryRun: true }, work);
     expect(result.codes, result.logs).toContain('EWORKSPACEHISTORY');
+    expect(result.logs).toContain('Workspace release history was rewritten');
 
     // Rebuild: archive plugin notes, then record the latest coordinator tag.
     const stamp = 'refs/workspace-release-archive/rebuild';

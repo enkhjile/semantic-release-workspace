@@ -5,7 +5,13 @@ import type {
 import { gt, prerelease } from 'semver';
 import { assertPendingBranches, npmChannel } from './branches.js';
 import { discoverWorkspaces } from './discovery.js';
-import { executeGit, git, type Journal, snapshot } from './journal.js';
+import {
+  executeGit,
+  git,
+  historyAnchor,
+  type Journal,
+  snapshot,
+} from './journal.js';
 import { verifyProvenance } from './npm-provenance.js';
 import { npmSetChannel } from './npm-registry.js';
 import type { PackageVersion } from './plan-types.js';
@@ -60,7 +66,7 @@ const promotionRef = (context: VerifyConditionsContext) =>
   `refs/notes/workspace-release-channels/${digest(context.branch.name)}`;
 async function save(context: VerifyConditionsContext, promotion: Promotion) {
   const ref = promotionRef(context);
-  const anchor = await git(context, 'rev-list', '--max-parents=0', 'HEAD');
+  const anchor = await historyAnchor(context);
   await executeGit(
     context,
     ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', anchor],
@@ -171,8 +177,7 @@ async function applyPromotion(
     (await git(context, 'rev-list', promotion.head)).split('\n'),
   );
   const sourceVersions = publicVersions(source);
-  const freeze = promotion.versions === undefined;
-  if (freeze)
+  if (promotion.versions === undefined)
     promotion.versions = sourceVersions.map((version) => {
       let selected = version;
       for (const entry of current.history) {
@@ -318,8 +323,6 @@ async function applyPromotion(
   }
   // Verify every package before moving any channel.
   if (inspect || context.options.dryRun) return;
-  // Legacy pending promotions acquire their fixed selection before any writes.
-  if (freeze) await save(context, promotion);
   for (const { pkg, dest } of entries)
     if (dest.ecosystem === 'npm')
       await npmSetChannel(
@@ -336,7 +339,7 @@ async function readPromotion(
 ): Promise<Promotion | undefined> {
   const ref = promotionRef(context);
   if (!(await fetchRef(context, ref))) return;
-  const anchor = await git(context, 'rev-list', '--max-parents=0', 'HEAD');
+  const anchor = await historyAnchor(context);
   let value: unknown;
   try {
     value = JSON.parse(
