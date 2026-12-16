@@ -10,7 +10,7 @@ import { oid, validPlanning } from './plan-validation.js';
 import { type Execution, validExecution } from './publication-state.js';
 
 const execute = promisify(execFile);
-const legacyRef = 'refs/notes/semantic-release-workspace';
+const primaryRef = 'refs/notes/semantic-release-workspace';
 
 export interface Journal {
   schemaVersion: 1 | 2 | 3;
@@ -27,7 +27,7 @@ export function journalRef(context: VerifyConditionsContext): string {
   return branchType(context) === 'release' &&
     'main' in context.branch &&
     context.branch.main
-    ? legacyRef
+    ? primaryRef
     : `refs/notes/workspace-release-branches/${createHash('sha256').update(context.branch.name).digest('hex')}`;
 }
 export interface Snapshot {
@@ -222,7 +222,7 @@ export async function snapshot(
     '--refs',
     '--',
     repositoryUrl,
-    legacyRef,
+    primaryRef,
     'refs/notes/workspace-release-*',
     'refs/semantic-release-workspace/prepared/*',
   );
@@ -240,7 +240,7 @@ export async function snapshot(
     .map((line) => line.split(/\s+/)[1] as string)
     .filter(
       (name) =>
-        name === legacyRef ||
+        name === primaryRef ||
         name.startsWith('refs/notes/workspace-release-branches/') ||
         name.startsWith('refs/notes/workspace-release-history/'),
     );
