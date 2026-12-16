@@ -1,7 +1,9 @@
+import { createHash } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanupFixtures } from './fixtures/cleanup.js';
+import { registry } from './fixtures/registry.js';
 import { fixture } from './fixtures/repository.js';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -14,9 +16,11 @@ const write = (root: string, files: Record<string, string>) => {
   }
 };
 
+type Fixture = ReturnType<typeof fixture>;
+
 // A released workspace, then another repository's history merged in as the
 // second parent: the merged history has a root of its own.
-function mergedHistories() {
+function mergedHistories(settings: Parameters<Fixture['run']>[0] = {}) {
   const repo = fixture();
   write(repo.cwd, {
     'package.json': JSON.stringify({
@@ -30,7 +34,7 @@ function mergedHistories() {
   });
   repo.git(repo.cwd, 'add', '.');
   repo.commit('feat: add library');
-  const first = repo.run();
+  const first = repo.run(settings);
   expect(first.ok, first.logs).toBe(true);
 
   repo.git(repo.cwd, 'checkout', '--orphan', 'imported');
@@ -64,7 +68,7 @@ function mergedHistories() {
   return repo;
 }
 
-function fixLibrary(repo: ReturnType<typeof fixture>) {
+function fixLibrary(repo: Fixture) {
   write(repo.cwd, { 'packages/lib/index.js': 'export {};\n' });
   repo.git(repo.cwd, 'add', '.');
   return repo.commit('fix: repair library');
@@ -110,6 +114,50 @@ test('a pending batch in a history with several roots is retried from a fresh cl
   expect(retried.ok, retried.logs).toBe(true);
   expect(repo.state()).toMatchObject({ status: 'complete', head });
   expect(repo.run({}, clone).result).toBe(false);
+});
+
+// Channel promotion intent attaches to the same first-parent root, so a
+// failed promotion is found and finished from a fresh clone.
+test('a channel promotion in a history with several roots resumes from a fresh clone', async () => {
+  const service = await registry();
+  const settings = {
+    branches: ['main', 'next'],
+    env: service.env,
+    pluginConfig: { publish: true, npm: { registry: service.url } },
+  };
+  const repo = mergedHistories(settings);
+  repo.git(repo.cwd, 'checkout', '-q', '-b', 'next');
+  repo.git(repo.cwd, 'push', '-q', '-u', 'origin', 'next');
+  fixLibrary(repo);
+  let result = repo.run(settings);
+  expect(result.ok, result.logs).toBe(true);
+  const uploads = service.state().uploads;
+  repo.git(repo.cwd, 'checkout', '-q', 'main');
+  repo.git(repo.cwd, 'merge', '--ff-only', 'next');
+  repo.git(repo.cwd, 'push', 'origin', 'main');
+
+  service.control('reject');
+  result = repo.run(settings);
+  expect(result.ok, result.logs).toBe(false);
+  const promotionRef = `refs/notes/workspace-release-channels/${createHash('sha256').update('main').digest('hex')}`;
+  expect(
+    JSON.parse(
+      repo.git(
+        repo.remote,
+        'notes',
+        `--ref=${promotionRef}`,
+        'show',
+        repo.anchor,
+      ),
+    ),
+  ).toMatchObject({ status: 'pending' });
+
+  service.control('');
+  result = repo.run(settings, repo.clone());
+  expect(result.ok, result.logs).toBe(true);
+  expect(service.state().npmTags.lib).toMatchObject({ latest: '1.1.1' });
+  expect(service.state().npmTags.app).toMatchObject({ latest: '1.1.0' });
+  expect(service.state().uploads).toEqual(uploads);
 });
 
 // Putting the other history first moves the first-parent root away from the
