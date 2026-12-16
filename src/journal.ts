@@ -208,13 +208,7 @@ export async function snapshot(
       'EWORKSPACECONFIG',
     );
   const head = await git(context, 'rev-parse', 'HEAD');
-  const anchor = await git(context, 'rev-list', '--max-parents=0', head);
-  if (anchor.includes('\n')) {
-    throw new SemanticReleaseError(
-      'Multiple unrelated Git roots are unsupported.',
-      'EWORKSPACEHISTORY',
-    );
-  }
+  const anchor = await historyAnchor(context, head);
   const ref = journalRef(context);
   const advertised = await git(
     context,
@@ -247,6 +241,7 @@ export async function snapshot(
   const history: Journal[] = [];
   const reservations: Journal[] = [];
   let journal: Journal | undefined;
+  const detached: string[] = [];
   for (const remote of remoteRefs) {
     const tip =
       advertised
@@ -299,8 +294,11 @@ export async function snapshot(
       )
         history.push(entry);
       if (remote === ref && object === anchor) journal = entry;
+      else if (remote === ref) detached.push(object);
     }
   }
+  if (!journal && detached.length)
+    await assertAnchorKept(context, head, detached);
   if (!journal) {
     const owned = (entry: Journal) => entry.branch === context.branch.name;
     const ownHistory = history.filter(owned);
@@ -355,6 +353,36 @@ export async function snapshot(
       journal.head,
     );
   return { anchor, head, journal, history, reservations, prepared };
+}
+
+// Branch journals attach to the first-parent root. Merging another
+// repository's history as a later parent adds roots but keeps this one, and a
+// single-root history keeps its only root.
+export async function historyAnchor(
+  context: GitContext,
+  head = 'HEAD',
+): Promise<string> {
+  return git(context, 'rev-list', '--first-parent', '--max-parents=0', head);
+}
+
+// A journal on another root of the same history means the first-parent root
+// changed, for example when a merge put another history first. Without this
+// check the branch would look unreleased or lose its pending batch.
+async function assertAnchorKept(
+  context: GitContext,
+  head: string,
+  objects: string[],
+): Promise<void> {
+  const roots = (await git(context, 'rev-list', '--max-parents=0', head)).split(
+    '\n',
+  );
+  const previous = objects.find((object) => roots.includes(object));
+  if (!previous) return;
+  throw new SemanticReleaseError(
+    'The first-parent root of the release branch changed: its release journal is attached to another root commit.',
+    'EWORKSPACEHISTORY',
+    `Restore a branch history whose first-parent root is ${previous}. Merge other histories as a later parent, not the first.`,
+  );
 }
 
 // Recorded release commits leave the branch only when its history was

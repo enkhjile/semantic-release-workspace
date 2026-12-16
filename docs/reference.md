@@ -692,6 +692,12 @@ visible.
 Published versions are irreversible: recovery completes remaining work without
 rolling back registry releases.
 
+A repository may have several root commits, for example after another
+repository's history was merged in. Release state attaches to the root reached
+through first parents, so merge other histories as a later parent, as
+`git merge --allow-unrelated-histories` from the release branch does. A merge
+that puts another history first fails the next run with `EWORKSPACEHISTORY`.
+
 Do not rewrite or force-push released history on a release branch. Journals,
 completed history and retained refs record source commit SHAs, so a rewrite
 detaches them. The next run, including a dry run, fails with `EWORKSPACEHISTORY`

@@ -176,10 +176,15 @@ commit, destinations and publication progress, plus an optional `tagOnly` list
 of tag progress for tag-only packages. Retained release notes are optional
 for older journals. All three schemas remain readable.
 
-Current branch journals attach to the repository's single root commit; completed
-archives attach to each source commit. Recorded release commits must stay
-reachable from their branch. If the journal head, or with a changed root every
-recorded head for the branch, is unreachable, the history was rewritten:
+Current branch journals attach to the branch's first-parent root: the root
+commit reached by following first parents from the branch head. Another
+repository's history merged in as a later parent adds roots but keeps this one.
+If a merge puts another history first, the journal's root is no longer the
+first-parent root and verification fails with `EWORKSPACEHISTORY` instead of
+treating the branch as unreleased. Completed archives attach to each source
+commit. Recorded release commits must stay reachable from their branch. If the
+journal head, or with a changed root every recorded head for the branch, is
+unreachable, the history was rewritten:
 verification fails with `EWORKSPACEHISTORY` rather than replanning from
 manifests and reallocating published versions. Retain all release-state refs in
 backups and mirrors, alongside ordinary branches and tags:
