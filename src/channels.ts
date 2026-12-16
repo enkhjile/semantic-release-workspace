@@ -171,8 +171,7 @@ async function applyPromotion(
     (await git(context, 'rev-list', promotion.head)).split('\n'),
   );
   const sourceVersions = publicVersions(source);
-  const freeze = promotion.versions === undefined;
-  if (freeze)
+  if (promotion.versions === undefined)
     promotion.versions = sourceVersions.map((version) => {
       let selected = version;
       for (const entry of current.history) {
@@ -318,8 +317,6 @@ async function applyPromotion(
   }
   // Verify every package before moving any channel.
   if (inspect || context.options.dryRun) return;
-  // Legacy pending promotions acquire their fixed selection before any writes.
-  if (freeze) await save(context, promotion);
   for (const { pkg, dest } of entries)
     if (dest.ecosystem === 'npm')
       await npmSetChannel(

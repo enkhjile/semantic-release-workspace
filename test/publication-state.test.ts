@@ -49,3 +49,25 @@ test('a package cannot be both uploaded and tag-only', () => {
     }),
   ).toBe(false);
 });
+
+test('completed receipts written before 1.0.0 remain valid history', () => {
+  const sha = 'b'.repeat(40);
+  const entry = {
+    id: 'npm:core',
+    destination: { ecosystem: 'npm', registry: 'https://registry.npmjs.org/' },
+    intent: true,
+    published: true,
+    tagged: true,
+    artifact: {
+      commit: sha,
+      ref: `refs/semantic-release-workspace/artifacts/${sha}/${'c'.repeat(64)}`,
+      sha256: 'd'.repeat(64),
+      integrity: `sha512-${'e'.repeat(86)}==`,
+    },
+  };
+  expect(validExecution({ prepared, packages: [entry] })).toBe(true);
+  // Prereleases up to 1.0.0-rc.1 also recorded an `acknowledged` flag.
+  expect(
+    validExecution({ prepared, packages: [{ ...entry, acknowledged: true }] }),
+  ).toBe(true);
+});
