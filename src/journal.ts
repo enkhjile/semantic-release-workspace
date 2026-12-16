@@ -241,7 +241,7 @@ export async function snapshot(
   const history: Journal[] = [];
   const reservations: Journal[] = [];
   let journal: Journal | undefined;
-  let detached: string | undefined;
+  const detached: string[] = [];
   for (const remote of remoteRefs) {
     const tip =
       advertised
@@ -294,10 +294,11 @@ export async function snapshot(
       )
         history.push(entry);
       if (remote === ref && object === anchor) journal = entry;
-      else if (remote === ref) detached = object;
+      else if (remote === ref) detached.push(object);
     }
   }
-  if (!journal && detached) await assertAnchorKept(context, head, detached);
+  if (!journal && detached.length)
+    await assertAnchorKept(context, head, detached);
   if (!journal) {
     const owned = (entry: Journal) => entry.branch === context.branch.name;
     const ownHistory = history.filter(owned);
@@ -370,10 +371,13 @@ export async function historyAnchor(
 async function assertAnchorKept(
   context: GitContext,
   head: string,
-  previous: string,
+  objects: string[],
 ): Promise<void> {
-  const roots = await git(context, 'rev-list', '--max-parents=0', head);
-  if (!roots.split('\n').includes(previous)) return;
+  const roots = (await git(context, 'rev-list', '--max-parents=0', head)).split(
+    '\n',
+  );
+  const previous = objects.find((object) => roots.includes(object));
+  if (!previous) return;
   throw new SemanticReleaseError(
     'The first-parent root of the release branch changed: its release journal is attached to another root commit.',
     'EWORKSPACEHISTORY',
