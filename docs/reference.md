@@ -138,6 +138,9 @@ attributed commits give them a new version, written into the prepared manifest
 and listed in the release notes as `(private)`. They receive no registry upload,
 package tag or changelog section unless they are [tag-only](#tag-only-packages),
 so their versions are visible only in prepared commits and the plugin journal.
+When adopting the plugin in a repository with history, [seed a baseline tag](migration.md#2-seed-package-baseline-tags)
+for existing private members too; otherwise the first run releases their whole
+history.
 
 Duplicate names fail within each ecosystem, including private packages. npm,
 Cargo and Python may share a name. Discovery skips `.git` and `node_modules` in
