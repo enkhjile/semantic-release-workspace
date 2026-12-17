@@ -48,6 +48,10 @@ For each already-published workspace member, identify:
 - Its last published version, verified against its registry.
 - The reachable source commit that produced that version.
 
+Also list every private member that is not tag-only, such as an internal
+library, and already has commits at that release. These members were never
+published, but their history still counts; step 2 seeds them too.
+
 The commands below assume both `@acme/core` and `@acme/app` were published at
 `2.4.0` from `v2.4.0`. If versions or release commits differ, use each package's
 actual version and commit. Do not infer publication merely from the shared tag.
@@ -89,10 +93,25 @@ git push origin 'refs/tags/python/my-project@2.4.0'
 ```
 
 Repeat for every already-published package, including unchanged members.
-Do not overwrite existing package tags or seed versions that were never
-published. New packages with no publication history need no migration tag.
 For a [tag-only](reference.md#tag-only-packages) package, such as a deployed
 application, seed the version it last shipped as.
+
+Seed private members that are not tag-only at the same commit, using the version
+their manifest declares there. They are never published or tagged by a release,
+so without this tag their whole history counts as unreleased: the first run
+gives them a new version from every past `feat:`, `fix:` or breaking change,
+creates a release batch tag whose release notes cover that history, and
+prepares a commit bumping their manifests. For a crate declaring
+`version = "0.0.0"`:
+
+```sh
+git tag 'cargo/my-internal-crate@0.0.0' 'v2.4.0^{commit}'
+git push origin 'refs/tags/cargo/my-internal-crate@0.0.0'
+```
+
+Do not overwrite existing package tags, and do not seed a published package at
+a version that was never published. Members added after the old release
+commit have no earlier history and need no migration tag.
 
 These tags set both the package's version baseline and the boundary of already
 released commits. They do not upload packages, rewrite old tags, or import
