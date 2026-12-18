@@ -2,6 +2,13 @@ import { resolve } from 'node:path';
 import SemanticReleaseError from '@semantic-release/error';
 import { satisfies, valid, validRange } from 'semver';
 import { packageId } from './attribution.js';
+import { cargoDependencies, workspaceDependency } from './cargo-manifest.js';
+import {
+  npmAliasRange,
+  npmDependencySections,
+  npmTarget,
+  parseNpmSpec,
+} from './npm-manifest.js';
 import type { DependencyUpdate, PackagePlan } from './plan-types.js';
 import { record } from './workspace-files.js';
 import type {
@@ -17,6 +24,10 @@ interface Edge {
   range: string | null;
   protocol: 'semver' | 'workspace' | 'local';
   alias: boolean;
+  // The workspace range as written, after any alias name; null for other protocols.
+  workspaceRange: string | null;
+  // Whether workspaceRange is `*`, `^`, `~` or a relative path, which follow the planned version.
+  shorthand: boolean;
   manifestPath: string;
   field: string[];
 }
@@ -49,54 +60,27 @@ function npmEdges(
   plans: Map<string, PackagePlan>,
 ): Edge[] {
   const edges: Edge[] = [];
-  for (const section of [
-    'dependencies',
-    'optionalDependencies',
-    'peerDependencies',
-    'devDependencies',
-  ]) {
+  for (const section of npmDependencySections) {
     const table = pkg.manifest[section];
     if (table === undefined) continue;
     if (!record(table))
       dependencyError(`Invalid ${section} in ${packageId(pkg)}.`);
-    for (const [name, rawSpec] of Object.entries(table)) {
+    for (const [name, spec] of Object.entries(table)) {
       if (
         section === 'dependencies' &&
         record(pkg.manifest.optionalDependencies) &&
         name in pkg.manifest.optionalDependencies
       )
         continue;
-      if (typeof rawSpec !== 'string')
+      if (typeof spec !== 'string')
         dependencyError(`Invalid dependency ${name} in ${packageId(pkg)}.`);
-      const manifestPath = `${pkg.path}/package.json`;
-      const field = [section, name];
-      const spec = rawSpec;
-      let targetName = name;
-      let range = spec;
-      let protocol: Edge['protocol'] = 'semver';
-      let alias = false;
-      let path: string | undefined;
-      if (spec.startsWith('workspace:')) {
-        protocol = 'workspace';
-        range = spec.slice(10);
-        if (range.startsWith('.')) path = resolve(pkg.directory, range);
-        else {
-          const aliased = range.match(/^(@[^/]+\/[^@]+|[^@]+)@(.+)$/);
-          if (aliased) {
-            targetName = aliased[1] ?? name;
-            range = aliased[2] ?? '*';
-            alias = true;
-          }
-        }
-      } else if (/^(?:file:|link:)/.test(spec)) {
-        protocol = 'local';
-        path = resolve(pkg.directory, spec.slice(spec.indexOf(':') + 1));
-      } else if (!validRange(spec)) continue; // Explicit registry aliases, URLs and git references are external.
-      const target = inventory.packages.find(
-        (candidate) =>
-          candidate.ecosystem === 'npm' &&
-          (path ? candidate.directory === path : candidate.name === targetName),
-      );
+      const local = parseNpmSpec(spec, name);
+      if (!local && !validRange(spec)) continue; // Explicit registry aliases, URLs and git references are external.
+      const protocol: Edge['protocol'] = local?.protocol ?? 'semver';
+      const alias =
+        protocol === 'workspace' && !local?.path && local?.alias !== undefined;
+      const path = local?.path ? resolve(pkg.directory, local.ref) : undefined;
+      const target = npmTarget(inventory, path, local?.targetName ?? name);
       if (!target) {
         if (protocol === 'workspace')
           dependencyError(
@@ -104,29 +88,30 @@ function npmEdges(
           );
         continue;
       }
-      range =
-        protocol === 'workspace'
-          ? spec.slice(alias ? `workspace:${target.name}@`.length : 10)
-          : spec;
+      const workspaceRange =
+        protocol === 'workspace' ? (local?.range ?? null) : null;
+      const shorthand =
+        workspaceRange !== null &&
+        (['*', '^', '~'].includes(workspaceRange) ||
+          workspaceRange.startsWith('.'));
       const targetPlan = plans.get(packageId(target));
       const current = targetPlan?.currentVersion ?? '1.0.0';
-      if (protocol === 'workspace' && ['*', '^', '~'].includes(range))
-        range = range === '*' ? '*' : `${range}${current}`;
-      if (path) range = '*';
+      const range = path
+        ? '*'
+        : workspaceRange === '^' || workspaceRange === '~'
+          ? `${workspaceRange}${current}`
+          : (workspaceRange ?? spec);
       if (!validRange(range))
         dependencyError(`Unsupported internal workspace reference: ${spec}`);
       const sourceVersion = target.manifest.version;
-      const sourceRange = rawSpec.slice(
-        alias ? `workspace:${target.name}@`.length : 10,
-      );
       const sourceCompatible =
-        protocol === 'workspace' &&
+        workspaceRange !== null &&
         typeof sourceVersion === 'string' &&
         valid(sourceVersion) &&
         (path ||
-          ['*', '^', '~'].includes(sourceRange) ||
-          (validRange(sourceRange) &&
-            satisfies(sourceVersion, sourceRange, {
+          ['*', '^', '~'].includes(workspaceRange) ||
+          (validRange(workspaceRange) &&
+            satisfies(sourceVersion, workspaceRange, {
               includePrerelease: true,
             })));
       if (
@@ -151,8 +136,10 @@ function npmEdges(
         range,
         protocol,
         alias,
-        manifestPath,
-        field,
+        workspaceRange,
+        shorthand,
+        manifestPath: `${pkg.path}/package.json`,
+        field: [section, name],
       });
     }
   }
@@ -163,75 +150,61 @@ function cargoEdges(
   inventory: WorkspaceInventory,
   workspace: Record<string, unknown>,
 ): Edge[] {
-  const data = pkg.manifest;
-  const tables: { data: Record<string, unknown>; field: string[] }[] = [
-    { data, field: [] },
-  ];
-  if (record(data.target))
-    for (const [name, table] of Object.entries(data.target))
-      if (record(table)) tables.push({ data: table, field: ['target', name] });
   const edges: Edge[] = [];
-  for (const table of tables) {
-    for (const aliases of [
-      ['dependencies'],
-      ['build-dependencies', 'build_dependencies'],
-      ['dev-dependencies', 'dev_dependencies'],
-    ]) {
-      const section = aliases.find((key) => table.data[key] !== undefined);
-      if (!section) continue;
-      const dependencies = table.data[section];
-      if (!record(dependencies))
-        dependencyError(`Invalid Cargo dependency table: ${section}`);
-      for (const [name, raw] of Object.entries(dependencies)) {
-        if (!record(raw)) continue; // Registry-only Cargo dependencies are external.
-        let value = raw;
-        let directory = pkg.directory;
-        let manifestPath = `${pkg.path === '.' ? '' : `${pkg.path}/`}Cargo.toml`;
-        let field = [...table.field, section, name];
-        if (raw.workspace === true) {
-          const inherited = record(workspace.dependencies)
-            ? workspace.dependencies[name]
-            : undefined;
-          if (!record(inherited)) continue;
-          value = inherited;
-          directory = inventory.root;
-          manifestPath = 'Cargo.toml';
-          field = ['workspace', 'dependencies', name];
-        }
-        if (value.path === undefined) continue;
-        if (typeof value.path !== 'string' || value.git !== undefined)
-          dependencyError(`Invalid Cargo path dependency: ${name}`);
-        const path = resolve(directory, value.path);
-        const target = inventory.packages.find(
-          (candidate) =>
-            candidate.ecosystem === 'cargo' && candidate.directory === path,
-        );
-        if (!target) continue; // Excluded or outside-workspace crates are external to the plan.
-        if ((value.package ?? name) !== target.name)
-          dependencyError(
-            `Cargo dependency ${name} does not match ${target.name}.`,
-          );
-        if (value.version !== undefined && typeof value.version !== 'string')
-          dependencyError(`Invalid Cargo dependency version: ${name}`);
-        const source = typeof value.version === 'string' ? value.version : null;
-        // Cargo omits path-only dev dependencies from published crates.
-        if (section.startsWith('dev') && source === null) continue;
-        const spec = source;
-        const edge: Edge = {
-          owner: packageId(pkg),
-          target: packageId(target),
-          ecosystem: 'cargo',
-          spec,
-          range: spec,
-          protocol: spec === null ? 'local' : 'semver',
-          alias: false,
-          manifestPath,
-          field: [...field, 'version'],
-        };
-        normalized(edge);
-        edges.push(edge);
-      }
+  for (const { field: entry, section, name, value: raw } of cargoDependencies(
+    pkg.manifest,
+    {
+      invalid: (section) =>
+        dependencyError(`Invalid Cargo dependency table: ${section}`),
+    },
+  )) {
+    if (!record(raw)) continue; // Registry-only Cargo dependencies are external.
+    let value = raw;
+    let directory = pkg.directory;
+    let manifestPath = `${pkg.path === '.' ? '' : `${pkg.path}/`}Cargo.toml`;
+    let field = entry;
+    if (raw.workspace === true) {
+      const inherited = workspaceDependency(workspace, name);
+      if (!record(inherited)) continue;
+      value = inherited;
+      directory = inventory.root;
+      manifestPath = 'Cargo.toml';
+      field = ['workspace', 'dependencies', name];
     }
+    if (value.path === undefined) continue;
+    if (typeof value.path !== 'string' || value.git !== undefined)
+      dependencyError(`Invalid Cargo path dependency: ${name}`);
+    const path = resolve(directory, value.path);
+    const target = inventory.packages.find(
+      (candidate) =>
+        candidate.ecosystem === 'cargo' && candidate.directory === path,
+    );
+    if (!target) continue; // Excluded or outside-workspace crates are external to the plan.
+    if ((value.package ?? name) !== target.name)
+      dependencyError(
+        `Cargo dependency ${name} does not match ${target.name}.`,
+      );
+    if (value.version !== undefined && typeof value.version !== 'string')
+      dependencyError(`Invalid Cargo dependency version: ${name}`);
+    const source = typeof value.version === 'string' ? value.version : null;
+    // Cargo omits path-only dev dependencies from published crates.
+    if (section.startsWith('dev') && source === null) continue;
+    const spec = source;
+    const edge: Edge = {
+      owner: packageId(pkg),
+      target: packageId(target),
+      ecosystem: 'cargo',
+      spec,
+      range: spec,
+      protocol: spec === null ? 'local' : 'semver',
+      alias: false,
+      workspaceRange: null,
+      shorthand: false,
+      manifestPath,
+      field: [...field, 'version'],
+    };
+    normalized(edge);
+    edges.push(edge);
   }
   return edges;
 }
@@ -242,11 +215,9 @@ function update(edge: Edge, target: PackagePlan): DependencyUpdate | undefined {
   let to = version;
   let publishedRange = version;
   if (edge.protocol === 'workspace') {
-    const prefix = edge.alias ? `workspace:${target.name}@` : 'workspace:';
-    const raw = (edge.spec ?? '').slice(prefix.length);
+    if (!edge.shorthand) return undefined;
+    const raw = edge.workspaceRange ?? '';
     const symbol = raw.startsWith('^') ? '^' : raw.startsWith('~') ? '~' : '';
-    const shorthand = ['*', '^', '~'].includes(raw) || raw.startsWith('.');
-    if (!shorthand) return undefined;
     to = edge.spec ?? version;
     publishedRange = `${symbol}${version}`;
   } else if (edge.protocol === 'local' && edge.ecosystem === 'npm')
@@ -256,8 +227,13 @@ function update(edge: Edge, target: PackagePlan): DependencyUpdate | undefined {
     to = `${operator}${version}`;
     publishedRange = to;
   }
-  if (edge.ecosystem === 'npm' && (edge.alias || edge.field[1] !== target.name))
-    publishedRange = `npm:${target.name}@${publishedRange}`;
+  if (edge.ecosystem === 'npm')
+    publishedRange = npmAliasRange(
+      edge.field[1] ?? '',
+      target.name,
+      edge.alias,
+      publishedRange,
+    );
   return {
     dependency: edge.target,
     manifestPath: edge.manifestPath,
@@ -269,12 +245,7 @@ function update(edge: Edge, target: PackagePlan): DependencyUpdate | undefined {
 }
 function requiresPlannedVersion(edge: Edge, target: PackagePlan): boolean {
   if (!target.nextVersion) return false;
-  if (edge.protocol === 'local') return true;
-  if (edge.protocol === 'workspace') {
-    const prefix = edge.alias ? `workspace:${target.name}@` : 'workspace:';
-    const raw = (edge.spec ?? '').slice(prefix.length);
-    if (['*', '^', '~'].includes(raw) || raw.startsWith('.')) return true;
-  }
+  if (edge.protocol === 'local' || edge.shorthand) return true;
   const range = normalized(edge);
   return range !== null && satisfies(target.nextVersion, range);
 }

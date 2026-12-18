@@ -2,6 +2,7 @@ import { join, relative, resolve, sep } from 'node:path';
 import SemanticReleaseError from '@semantic-release/error';
 import glob from 'fast-glob';
 import { parse } from 'smol-toml';
+import { cargoDependencies, workspaceDependency } from './cargo-manifest.js';
 import {
   assertInside,
   canonicalDirectory,
@@ -15,7 +16,8 @@ import type {
   WorkspacePackage,
 } from './workspace-types.js';
 
-const dependencyKeys = [
+// Discovery queues dev path dependencies before build ones.
+const discoverySections = [
   ['dependencies'],
   ['dev-dependencies', 'dev_dependencies'],
   ['build-dependencies', 'build_dependencies'],
@@ -79,47 +81,35 @@ function pathDependencies(
   workspace: Record<string, unknown>,
   root: string,
 ): string[] {
-  const tables: Record<string, unknown>[] = [data];
-  if (record(data.target)) {
-    for (const table of Object.values(data.target))
-      if (record(table)) tables.push(table);
-  }
   const found: string[] = [];
-  for (const table of tables) {
-    for (const aliases of dependencyKeys) {
-      const key = aliases.find((name) => table[name] !== undefined);
-      if (!key) continue;
-      const dependencies = table[key];
-      if (!record(dependencies))
-        cargoError(`Invalid Cargo dependency table: ${key}`);
-      for (const [name, raw] of Object.entries(dependencies)) {
-        if (!record(raw)) continue;
-        let dependency = raw;
-        let base = directory;
-        if (raw.workspace === true) {
-          const inherited = record(workspace.dependencies)
-            ? workspace.dependencies[name]
-            : undefined;
-          if (inherited === undefined)
-            cargoError(`Missing workspace dependency: ${name}`);
-          if (!record(inherited)) continue;
-          dependency = inherited;
-          base = root;
-        }
-        if (dependency.path !== undefined) {
-          if (typeof dependency.path !== 'string' || !dependency.path)
-            cargoError(`Invalid Cargo dependency path: ${name}`);
-          const target = resolve(base, dependency.path);
-          const path = relative(root, target);
-          // Outside path dependencies are dependencies, not automatic workspace members.
-          if (
-            path !== '..' &&
-            !path.startsWith(`..${sep}`) &&
-            !/^(?:\/|[a-z]:)/i.test(path)
-          )
-            found.push(target);
-        }
-      }
+  for (const { name, value: raw } of cargoDependencies(data, {
+    sections: discoverySections,
+    invalid: (section) =>
+      cargoError(`Invalid Cargo dependency table: ${section}`),
+  })) {
+    if (!record(raw)) continue;
+    let dependency = raw;
+    let base = directory;
+    if (raw.workspace === true) {
+      const inherited = workspaceDependency(workspace, name);
+      if (inherited === undefined)
+        cargoError(`Missing workspace dependency: ${name}`);
+      if (!record(inherited)) continue;
+      dependency = inherited;
+      base = root;
+    }
+    if (dependency.path !== undefined) {
+      if (typeof dependency.path !== 'string' || !dependency.path)
+        cargoError(`Invalid Cargo dependency path: ${name}`);
+      const target = resolve(base, dependency.path);
+      const path = relative(root, target);
+      // Outside path dependencies are dependencies, not automatic workspace members.
+      if (
+        path !== '..' &&
+        !path.startsWith(`..${sep}`) &&
+        !/^(?:\/|[a-z]:)/i.test(path)
+      )
+        found.push(target);
     }
   }
   return found;

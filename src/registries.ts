@@ -7,10 +7,17 @@ import { archiveFile } from './archive.js';
 import { packageId } from './attribution.js';
 import { npmChannel, releaseRoute } from './branches.js';
 import { cargoPolicy, cargoUserAgent } from './cargo-identity.js';
+import { cargoDependencies, workspaceDependency } from './cargo-manifest.js';
 import { safeFetch } from './http.js';
 import { git } from './journal.js';
 import { type Edit, editManifest } from './manifests.js';
 import { serviceURL } from './npm-identity.js';
+import {
+  npmAliasRange,
+  npmDependencySections,
+  npmTarget,
+  parseNpmSpec,
+} from './npm-manifest.js';
 import { createProvenance } from './npm-provenance.js';
 import {
   distTag,
@@ -434,6 +441,10 @@ export async function probe(
     return releaseError('Invalid Cargo sparse index response.');
   }
 }
+function plannedVersion(plan: ReleasePlan, target: WorkspacePackage) {
+  const planned = plan.packages.find((entry) => entry.id === packageId(target));
+  return planned?.nextVersion ?? planned?.currentVersion;
+}
 function npmArtifactManifest(
   pkg: PackagePlan,
   source: string,
@@ -447,33 +458,18 @@ function npmArtifactManifest(
     { field: ['publishConfig', 'tag'], value: distTag(dest) },
     { field: ['publishConfig', 'access'], value: dest.access ?? null },
   ];
-  for (const section of [
-    'dependencies',
-    'optionalDependencies',
-    'peerDependencies',
-    'devDependencies',
-  ]) {
+  for (const section of npmDependencySections) {
     const table = value[section];
     if (!record(table)) continue;
     for (const [name, spec] of Object.entries(table)) {
-      if (typeof spec !== 'string' || !/^(workspace:|file:|link:)/.test(spec))
-        continue;
-      let ref = spec.slice(spec.indexOf(':') + 1);
-      const alias = /^(@[^/]+\/[^@]+|[^@]+)@(.+)$/.exec(ref);
-      const path =
-        /^(?:file:|link:)/.test(spec) || ref.startsWith('.')
-          ? resolve(inventory.root, pkg.path, ref)
-          : undefined;
-      const target = inventory.packages.find(
-        (candidate) =>
-          candidate.ecosystem === 'npm' &&
-          (path
-            ? candidate.directory === path
-            : candidate.name === (alias?.[1] ?? name)),
-      );
-      const planned =
-        target && plan.packages.find((entry) => entry.id === packageId(target));
-      const version = planned?.nextVersion ?? planned?.currentVersion;
+      const local =
+        typeof spec === 'string' ? parseNpmSpec(spec, name) : undefined;
+      if (!local) continue;
+      const path = local.path
+        ? resolve(inventory.root, pkg.path, local.ref)
+        : undefined;
+      const target = npmTarget(inventory, path, local.targetName);
+      const version = target && plannedVersion(plan, target);
       if (
         !target ||
         !version ||
@@ -482,7 +478,7 @@ function npmArtifactManifest(
         return releaseError(
           `Cannot publish unresolved or private local dependency ${name}.`,
         );
-      if (alias) ref = alias[2] ?? '*';
+      const ref = local.range;
       let range =
         path || ref === '*'
           ? version
@@ -494,35 +490,19 @@ function npmArtifactManifest(
       );
       if (!path && !['*', '^', '~'].includes(ref))
         range = update?.publishedRange ?? range;
-      if ((alias || name !== target.name) && !range.startsWith('npm:'))
-        range = `npm:${target.name}@${range}`;
-      edits.push({ field: [section, name], value: range });
+      edits.push({
+        field: [section, name],
+        // Packing wraps any `<name>@<range>` ref, paths included.
+        value: npmAliasRange(
+          name,
+          target.name,
+          local.alias !== undefined,
+          range,
+        ),
+      });
     }
   }
   return editManifest('package.json', source, edits);
-}
-function cargoDependencyTables(data: Record<string, unknown>) {
-  return [
-    data,
-    ...(record(data.workspace) ? [data.workspace] : []),
-    ...(record(data.target) ? Object.values(data.target).filter(record) : []),
-  ];
-}
-function* cargoDependencies(data: Record<string, unknown>) {
-  for (const table of cargoDependencyTables(data)) {
-    for (const aliases of [
-      ['dependencies'],
-      ['build-dependencies', 'build_dependencies'],
-      ['dev-dependencies', 'dev_dependencies'],
-    ]) {
-      const section = aliases.find((name) => table[name] !== undefined);
-      if (section === undefined) continue;
-      const dependencies = table[section];
-      if (!record(dependencies)) continue;
-      for (const [name, dependency] of Object.entries(dependencies))
-        yield { table, section, dependencies, name, dependency };
-    }
-  }
 }
 async function stageCargoDependencies(
   context: VerifyConditionsContext,
@@ -537,22 +517,16 @@ async function stageCargoDependencies(
       await command(context, 'git', ['show', `${plan.head}:Cargo.toml`])
     ).toString(),
   );
-  const workspaceDependencies =
-    record(original.workspace) && record(original.workspace.dependencies)
-      ? original.workspace.dependencies
-      : {};
+  const rootWorkspace = record(original.workspace) ? original.workspace : {};
   const member = inventory.packages.find(
     (entry) => entry.ecosystem === 'cargo' && entry.name === pkg.name,
   );
   const runtimeWorkspaceDependencies = new Set<string>();
-  for (const { section, name, dependency } of cargoDependencies(
+  for (const { section, name, value } of cargoDependencies(
     member?.manifest ?? {},
+    { workspace: true },
   ))
-    if (
-      !section.startsWith('dev') &&
-      record(dependency) &&
-      dependency.workspace === true
-    )
+    if (!section.startsWith('dev') && record(value) && value.workspace === true)
       runtimeWorkspaceDependencies.add(name);
   let stagedCratesIoIndex: string | undefined;
   const routeStagedCratesIo = (target: Destination) => {
@@ -589,11 +563,11 @@ async function stageCargoDependencies(
       section,
       dependencies: deps,
       name,
-      dependency: dep,
-    } of cargoDependencies(data)) {
+      value: dep,
+    } of cargoDependencies(data, { workspace: true })) {
       if (!record(dep)) continue;
       const inherited =
-        dep.workspace === true ? workspaceDependencies[name] : dep;
+        dep.workspace === true ? workspaceDependency(rootWorkspace, name) : dep;
       if (
         section.startsWith('dev') &&
         record(inherited) &&
@@ -608,7 +582,7 @@ async function stageCargoDependencies(
       if (typeof dep.path !== 'string') continue;
       // Unused workspace definitions need no registry route. A sibling
       // runtime user may have materialized a shared version during planning.
-      const declared = workspaceDependencies[name];
+      const declared = workspaceDependency(rootWorkspace, name);
       if (
         table === data.workspace &&
         record(declared) &&
@@ -627,10 +601,7 @@ async function stageCargoDependencies(
             ),
       );
       if (!target) continue;
-      const planned = plan.packages.find(
-        (entry) => entry.id === packageId(target),
-      );
-      const version = planned?.nextVersion ?? planned?.currentVersion;
+      const version = plannedVersion(plan, target);
       if (typeof dep.version !== 'string' && version) dep.version = version;
       const targetDestination = await destination(context, config, target);
       routeStagedCratesIo(targetDestination);
@@ -645,7 +616,9 @@ async function stageCargoDependencies(
       changed = true;
     }
     if (omitted.size && record(data.features)) {
-      for (const { table, name } of cargoDependencies(data))
+      for (const { table, name } of cargoDependencies(data, {
+        workspace: true,
+      }))
         if (table !== data.workspace) omitted.delete(name);
       // Native Cargo removes feature references to dev dependencies omitted
       // from publication, while retaining aliases still used by other tables.
