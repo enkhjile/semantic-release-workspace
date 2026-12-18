@@ -162,8 +162,12 @@ parent. Unowned root files and empty commits do not release packages.
 
 Use repository-relative `sharedFiles` globs to attribute shared changes to every
 package whose manifest exists at that commit. A member added later is not
-released by shared changes from before it existed. Pass Conventional Commit
-analyzer options alongside them:
+released by shared changes from before it existed. To give a glob to only some
+packages, use a `{ files, packages }` entry with
+[package ids](#tag-only-packages) such as `cargo:server`; an unknown id fails
+with `EWORKSPACECONFIG`. Shared entries add packages to a commit and never take
+a path from the package that owns it. Pass Conventional Commit analyzer options
+alongside them:
 
 ```js
 export default {
@@ -173,7 +177,12 @@ export default {
     [
       'semantic-release-workspace',
       {
-        sharedFiles: ['shared/**', 'build.config.js'],
+        sharedFiles: [
+          'shared/**',
+          'build.config.js',
+          // Only the deployed applications are built by the Dockerfile.
+          { files: ['Dockerfile'], packages: ['cargo:server', 'cargo:worker'] },
+        ],
         // preset, config, presetConfig, parserOpts, releaseRules
       },
     ],

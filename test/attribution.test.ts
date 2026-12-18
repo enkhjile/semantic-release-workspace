@@ -87,7 +87,7 @@ test('initial root commits and shared glob overrides retain their owners', async
     { cwd: f.cwd, env: process.env },
     inventory.packages,
     [shared],
-    ['package.json'],
+    [{ patterns: ['package.json'], packages: null }],
   );
   expect([...all.values()].every((commits) => commits.length === 1)).toBe(true);
 });
@@ -105,8 +105,31 @@ test('shared changes skip packages whose manifest does not exist at that commit'
     { cwd: f.cwd, env: process.env },
     inventory.packages,
     [after, created, before],
-    ['shared.config'],
+    [{ patterns: ['shared.config'], packages: null }],
   );
   expect(owners.get('npm:a')).toEqual([after, before]);
   expect(owners.get('npm:c')).toEqual([after, created]);
+});
+
+test('a shared entry with packages counts only for those packages and keeps path owners', async () => {
+  const f = repo();
+  f.file('Dockerfile', 'FROM scratch');
+  f.file('packages/b/index.js', 'b');
+  const hash = f.change('fix: rebuild image').hash;
+  const inventory = await discoverWorkspaces(f.cwd);
+  const owners = await attributeCommits(
+    { cwd: f.cwd, env: process.env },
+    inventory.packages,
+    [{ hash, message: 'fix: rebuild image' }],
+    [{ patterns: ['Dockerfile'], packages: new Set(['npm:a']) }],
+  );
+  expect(owners.get('npm:a')?.[0]?.hash).toBe(hash);
+  expect(owners.get('npm:b')?.[0]?.hash).toBe(hash);
+  const only = await attributeCommits(
+    { cwd: f.cwd, env: process.env },
+    inventory.packages,
+    [{ hash, message: 'fix: rebuild image' }],
+    [{ patterns: ['packages/b/**'], packages: new Set(['npm:a']) }],
+  );
+  expect(only.get('npm:b')?.[0]?.hash).toBe(hash);
 });

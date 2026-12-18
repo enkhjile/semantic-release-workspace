@@ -2,30 +2,64 @@ import { basename, matchesGlob, posix } from 'node:path';
 import SemanticReleaseError from '@semantic-release/error';
 import { executeGit, type GitContext, gitOutput } from './journal.js';
 import type { Commit } from './plan-types.js';
+import { record } from './workspace-files.js';
 import type { WorkspacePackage } from './workspace-types.js';
 
 export function packageId(pkg: WorkspacePackage): string {
   return `${pkg.ecosystem}:${pkg.name}`;
 }
-export function sharedPatterns(value: unknown): string[] {
+// Shared globs and the package ids they count for; null means every package.
+export interface SharedFiles {
+  patterns: string[];
+  packages: Set<string> | null;
+}
+const globPattern = (item: unknown): item is string =>
+  typeof item === 'string' &&
+  item.length > 0 &&
+  !/^(?:!|\/|[a-z]:)/i.test(item) &&
+  !item.includes('\\') &&
+  !item.split('/').includes('..');
+export function sharedPatterns(
+  value: unknown,
+  packages: WorkspacePackage[],
+): SharedFiles[] {
   if (value === undefined) return [];
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (item) =>
-        typeof item === 'string' &&
-        item.length > 0 &&
-        !/^(?:!|\/|[a-z]:)/i.test(item) &&
-        !item.includes('\\') &&
-        !item.split('/').includes('..'),
-    )
-  ) {
+  const invalid = (): never => {
     throw new SemanticReleaseError(
-      'sharedFiles must contain repository-relative glob patterns.',
+      'sharedFiles must contain repository-relative glob patterns or { files, packages } entries listing unique package ids such as cargo:my-app.',
       'EWORKSPACECONFIG',
     );
-  }
-  return value.map((pattern) => posix.normalize(pattern));
+  };
+  if (!Array.isArray(value)) return invalid();
+  const ids = new Set(packages.map(packageId));
+  return value.map((entry: unknown) => {
+    if (globPattern(entry))
+      return { patterns: [posix.normalize(entry)], packages: null };
+    if (
+      !record(entry) ||
+      Object.keys(entry).some((key) => key !== 'files' && key !== 'packages') ||
+      !Array.isArray(entry.files) ||
+      !entry.files.length ||
+      !entry.files.every(globPattern) ||
+      !Array.isArray(entry.packages) ||
+      !entry.packages.length ||
+      !entry.packages.every((id) => typeof id === 'string') ||
+      new Set(entry.packages).size !== entry.packages.length
+    )
+      return invalid();
+    for (const id of entry.packages as string[])
+      if (!ids.has(id))
+        throw new SemanticReleaseError(
+          `sharedFiles names no workspace package: ${id}.`,
+          'EWORKSPACECONFIG',
+        );
+    return {
+      patterns: (entry.files as string[]).map((pattern) =>
+        posix.normalize(pattern),
+      ),
+      packages: new Set(entry.packages as string[]),
+    };
+  });
 }
 // Output lines per Git process; missing objects echo their name.
 const checkChunk = 10_000;
@@ -33,7 +67,7 @@ export async function attributeCommits(
   context: GitContext,
   packages: WorkspacePackage[],
   commits: Commit[],
-  sharedFiles: string[],
+  sharedFiles: SharedFiles[],
 ) {
   const changes: { commit: Commit; owners: Set<string> }[] = [];
   // A shared change counts only for packages whose manifest exists at that
@@ -56,12 +90,13 @@ export async function attributeCommits(
       '--',
     );
     const owners = new Set<string>();
-    let shared = false;
+    const shared = new Set<string>();
     for (const path of output.split('\0').filter(Boolean)) {
-      if (sharedFiles.some((pattern) => matchesGlob(path, pattern))) {
-        shared = true;
-        continue;
-      }
+      for (const entry of sharedFiles)
+        if (entry.patterns.some((pattern) => matchesGlob(path, pattern)))
+          for (const pkg of packages)
+            if (!entry.packages || entry.packages.has(packageId(pkg)))
+              shared.add(packageId(pkg));
       const candidates = packages.filter(
         (pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`),
       );
@@ -76,13 +111,12 @@ export async function attributeCommits(
           owners.add(packageId(pkg));
       }
     }
-    if (shared)
-      for (const pkg of packages) {
-        const id = packageId(pkg);
-        if (owners.has(id)) continue;
-        const manifest = posix.join(pkg.path, basename(pkg.manifestPath));
-        checks.push({ object: `${commit.hash}:${manifest}`, owners, id });
-      }
+    for (const pkg of packages) {
+      const id = packageId(pkg);
+      if (!shared.has(id) || owners.has(id)) continue;
+      const manifest = posix.join(pkg.path, basename(pkg.manifestPath));
+      checks.push({ object: `${commit.hash}:${manifest}`, owners, id });
+    }
     changes.push({ commit, owners });
   }
   for (let start = 0; start < checks.length; start += checkChunk) {

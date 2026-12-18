@@ -140,6 +140,45 @@ describe('package planning with real semantic-release', {
     });
   });
 
+  test('a shared entry with packages releases only the listed packages', () => {
+    const f = setup();
+    f.npm('a');
+    f.npm('b');
+    f.change('chore: setup');
+    f.file('Dockerfile', 'FROM scratch');
+    f.change('fix: rebuild image');
+    expect(
+      plan(f, { sharedFiles: [{ files: ['Dockerfile'], packages: ['npm:a'] }] })
+        .packages,
+    ).toMatchObject([
+      { id: 'npm:a', nextVersion: '1.0.1' },
+      { id: 'npm:b', nextVersion: null },
+    ]);
+    for (const [sharedFiles, message] of [
+      [
+        [{ files: ['Dockerfile'], packages: ['npm:c'] }],
+        'names no workspace package: npm:c',
+      ],
+      [[{ files: ['Dockerfile'], packages: [] }], 'sharedFiles must contain'],
+      [
+        [{ files: ['Dockerfile'], packages: ['npm:a', 'npm:a'] }],
+        'sharedFiles must contain',
+      ],
+      [
+        [{ files: ['../Dockerfile'], packages: ['npm:a'] }],
+        'sharedFiles must contain',
+      ],
+      [
+        [{ files: ['Dockerfile'], packages: ['npm:a'], extra: true }],
+        'sharedFiles must contain',
+      ],
+    ] as const) {
+      const outcome = f.run({ dryRun: true, pluginConfig: { sharedFiles } });
+      expect(outcome.ok).toBe(false);
+      expect(outcome.logs).toContain(message);
+    }
+  });
+
   test('renames attribute both the removed and added paths', () => {
     const f = setup();
     f.npm('a');

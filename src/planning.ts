@@ -158,7 +158,7 @@ export async function createVersionPlan(
     context,
     inventory.packages,
     needed,
-    sharedPatterns(config.sharedFiles),
+    sharedPatterns(config.sharedFiles, inventory.packages),
   );
   for (const { pkg, version, covered } of baselines) {
     const id = packageId(pkg);
