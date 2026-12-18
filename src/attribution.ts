@@ -28,6 +28,7 @@ export async function attributeCommits(
     present: Set<string>;
   }[] = [];
   const checks: { object: string; present: Set<string>; id: string }[] = [];
+  const deepestFirst = [...packages].sort((a, b) => depth(b) - depth(a));
   for (const commit of commits) {
     // No rename detection yields both source deletions and destination additions.
     // Select merge diff behavior explicitly; -m also compares other parents.
@@ -52,9 +53,9 @@ export async function attributeCommits(
         for (const entry of sharedFiles)
           if (entry.patterns.some((pattern) => matchesGlob(path, pattern)))
             for (const id of entry.packages) shared.add(id);
-      const enclosing = packages
-        .filter((pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`))
-        .sort((a, b) => depth(b) - depth(a));
+      const enclosing = deepestFirst.filter(
+        (pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`),
+      );
       if (enclosing.length)
         candidates.set(enclosing.map(packageId).join('\0'), enclosing);
     }
