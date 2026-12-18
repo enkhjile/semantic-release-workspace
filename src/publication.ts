@@ -3,7 +3,6 @@ import { parse } from 'smol-toml';
 import { packageId } from './attribution.js';
 import { createCargoIdentity, hasCargoIdentity } from './cargo-identity.js';
 import { cargoPublicationDependencies } from './dependencies.js';
-import { discoverWorkspaces } from './discovery.js';
 import { git, gitOutput, snapshot, writeJournal } from './journal.js';
 import {
   applyManifests,
@@ -46,9 +45,12 @@ import {
 } from './release-io.js';
 import { notesForRelease } from './release-notes.js';
 import { record } from './workspace-files.js';
+import type { WorkspaceInventory } from './workspace-types.js';
 
 type Planning = PlanningState & {
   current: Awaited<ReturnType<typeof snapshot>>;
+  // The workspace the plan was made from, in this lifecycle step.
+  inventory: WorkspaceInventory;
 };
 export function publishing(config: Record<string, unknown>): boolean {
   if (config.publish !== undefined && typeof config.publish !== 'boolean')
@@ -74,6 +76,54 @@ export function npmVisibilityTimeout(config: Record<string, unknown>): number {
     );
   return timeout;
 }
+// check-ref-format depends only on the name, so each tag is checked once per
+// process.
+const checkedTags = new Set<string>();
+// check-ref-format rejects control characters, space and ~^:?*[\, which
+// include every wildmatch character, so a valid tag is a literal pattern for
+// ls-remote and tag --list.
+const safeTag = (tag: string) =>
+  [...tag].every(
+    (char) => char > ' ' && char !== '\u007f' && !'~^:?*[\\'.includes(char),
+  );
+
+// Lists the remote object and local `<type> <object>` of each tag with one
+// ls-remote and one tag --list.
+async function listTags(context: VerifyConditionsContext, names: string[]) {
+  const patterns = names.map((tag) => `refs/tags/${tag}`);
+  const remote = new Map<string, string>();
+  const advertised = await git(
+    context,
+    'ls-remote',
+    '--refs',
+    '--',
+    context.options.repositoryUrl ?? '',
+    ...patterns,
+  );
+  for (const line of advertised.split('\n').filter(Boolean)) {
+    const [object = '', ref = ''] = line.split('\t');
+    // ls-remote matches a pattern against the end of the ref name; the first
+    // matching line decides, as it did with one pattern.
+    for (const [index, pattern] of patterns.entries()) {
+      const tag = names[index] as string;
+      if (!remote.has(tag) && (ref === pattern || ref.endsWith(`/${pattern}`)))
+        remote.set(tag, object);
+    }
+  }
+  const local = new Map<string, string>();
+  const listed = await git(
+    context,
+    'tag',
+    '--list',
+    '--format=%(objecttype) %(objectname) %(refname:strip=2)',
+    ...names,
+  );
+  for (const line of listed.split('\n').filter(Boolean)) {
+    const [type = '', object = '', tag = ''] = line.split(' ');
+    local.set(tag, `${type} ${object}`);
+  }
+  return { remote, local };
+}
 async function tags(
   context: VerifyConditionsContext,
   state: Execution,
@@ -88,38 +138,52 @@ async function tags(
       entry,
       ready: create === 'all',
     })),
-  ];
-  for (const { entry, ready } of entries) {
-    const pkg = planning.plan.packages.find((pkg) => pkg.id === entry.id);
+  ].map(({ entry, ready }) => ({
+    entry,
+    ready,
+    pkg: planning.plan.packages.find((pkg) => pkg.id === entry.id),
+  }));
+  const names = [
+    ...new Set(
+      entries.flatMap(({ pkg }) =>
+        pkg?.nextVersion ? [tagName(pkg.id, pkg.nextVersion)] : [],
+      ),
+    ),
+  ].filter(safeTag);
+  // Listed where the first tag was looked up before.
+  let listed: Awaited<ReturnType<typeof listTags>> | undefined;
+  for (const { entry, ready, pkg } of entries) {
     if (!pkg?.nextVersion)
       return releaseError(
         'Publication state does not match its plan.',
         'EWORKSPACEJOURNAL',
       );
     const tag = tagName(pkg.id, pkg.nextVersion);
-    await git(context, 'check-ref-format', `refs/tags/${tag}`);
-    const remote = await git(
-      context,
-      'ls-remote',
-      '--refs',
-      '--',
-      context.options.repositoryUrl ?? '',
-      `refs/tags/${tag}`,
-    );
-    const local = await git(context, 'tag', '--list', tag);
+    if (!checkedTags.has(tag)) {
+      await git(context, 'check-ref-format', `refs/tags/${tag}`);
+      checkedTags.add(tag);
+    }
+    listed ??= await listTags(context, names);
+    const remote = listed.remote.get(tag);
+    const local = listed.local.get(tag);
     if (
-      (remote && remote.split(/\s/)[0] !== state.prepared) ||
-      (local &&
-        (await git(context, 'rev-parse', `refs/tags/${tag}^{commit}`)) !==
+      (remote !== undefined && remote !== state.prepared) ||
+      (local !== undefined &&
+        (local.startsWith('commit ')
+          ? local.slice(7)
+          : await git(context, 'rev-parse', `refs/tags/${tag}^{commit}`)) !==
           state.prepared)
     )
       return releaseError(
         `Package tag already points elsewhere: ${tag}.`,
         'EWORKSPACETAG',
       );
-    if (!remote && entry.tagged) entry.tagged = false;
+    if (remote === undefined && entry.tagged) entry.tagged = false;
     if (create !== 'none' && ready && !entry.tagged) {
-      if (!local) await git(context, 'tag', tag, state.prepared);
+      if (local === undefined) {
+        await git(context, 'tag', tag, state.prepared);
+        listed.local.set(tag, `commit ${state.prepared}`);
+      }
       await git(
         context,
         'push',
@@ -127,6 +191,7 @@ async function tags(
         context.options.repositoryUrl ?? '',
         `refs/tags/${tag}:refs/tags/${tag}`,
       );
+      listed.remote.set(tag, state.prepared);
       entry.tagged = true;
     }
   }
@@ -136,6 +201,14 @@ export async function preflight(
   context: VerifyConditionsContext,
   planning: Planning,
 ): Promise<PublicationPackage[]> {
+  return (await checkPublication(config, context, planning)).entries;
+}
+// Also returns the manifest changes it validated, unless publishing is off.
+async function checkPublication(
+  config: Record<string, unknown>,
+  context: VerifyConditionsContext,
+  planning: Planning,
+): Promise<{ entries: PublicationPackage[]; changes?: ManifestChange[] }> {
   const pending = pendingExecution(planning);
   if (!publishing(config)) {
     if (pending)
@@ -143,7 +216,7 @@ export async function preflight(
         'Publication is pending; restore publish configuration before retrying.',
         'EWORKSPACEPLAN',
       );
-    return [];
+    return { entries: [] };
   }
   if (
     planning.plan.groups.some(
@@ -156,8 +229,11 @@ export async function preflight(
       'EWORKSPACEDEPENDENCY',
     );
   // Validate every staged manifest in dry-runs too, before preparing release refs.
-  await manifestChanges(context.cwd ?? process.cwd(), planning.plan);
-  const inventory = await discoverWorkspaces(context.cwd ?? process.cwd());
+  const changes = await manifestChanges(
+    context.cwd ?? process.cwd(),
+    planning.plan,
+  );
+  const { inventory } = planning;
   const result: PublicationPackage[] = [];
   // Packages with a retained artifact need no new identity or provenance.
   const unretained: PublicationPackage[] = [];
@@ -209,7 +285,7 @@ export async function preflight(
     if (entry.destination.ecosystem === 'npm')
       validateProvenanceContext(context, entry.destination, planning.plan.head);
   }
-  return result;
+  return { entries: result, changes };
 }
 type RetainedArtifact = Awaited<ReturnType<typeof readArtifact>>;
 
@@ -355,7 +431,8 @@ export async function preparePublication(
   planning: Planning,
   batchTag: string,
 ): Promise<void> {
-  const entries = await preflight(config, context, planning);
+  const checked = await checkPublication(config, context, planning);
+  const entries = checked.entries;
   planning.releaseNotes = await notesForRelease(
     config,
     context,
@@ -363,7 +440,8 @@ export async function preparePublication(
     entries,
   );
   const changes = [
-    ...(await manifestChanges(context.cwd ?? process.cwd(), planning.plan)),
+    ...(checked.changes ??
+      (await manifestChanges(context.cwd ?? process.cwd(), planning.plan))),
     ...planning.releaseNotes.changelogs,
   ];
   const prepared = await preparedCommit(context, planning.plan.head, changes);
@@ -459,7 +537,7 @@ export async function publishPackages(
       'EWORKSPACEJOURNAL',
     );
   const root = context.cwd ?? process.cwd();
-  const inventory = await discoverWorkspaces(root);
+  const { inventory } = planning;
   const changes = [
     ...(await manifestChanges(root, planning.plan)),
     ...(planning.releaseNotes?.changelogs ?? []),

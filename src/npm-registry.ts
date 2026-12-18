@@ -21,17 +21,27 @@ import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
 export const distTag = (dest: Destination) => dest.tag ?? 'latest';
+// Loaded npm configuration per environment object and working directory,
+// kept for the process.
+const npmConfigurations = new WeakMap<object, Map<string, Config>>();
 async function npmConfiguration(context: VerifyConditionsContext) {
+  const env = context.env ?? process.env;
+  const cwd = context.cwd ?? process.cwd();
+  const loaded = npmConfigurations.get(env) ?? new Map<string, Config>();
+  npmConfigurations.set(env, loaded);
+  const cached = loaded.get(cwd);
+  if (cached) return cached;
   const config = new Config({
     ...npmDefinitions,
     npmPath: dirname(
       fileURLToPath(import.meta.resolve('@npmcli/config/package.json')),
     ),
     argv: [],
-    cwd: context.cwd ?? process.cwd(),
-    env: context.env ?? process.env,
+    cwd,
+    env,
   });
   await config.load();
+  loaded.set(cwd, config);
   return config;
 }
 
