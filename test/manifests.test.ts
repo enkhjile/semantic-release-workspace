@@ -64,46 +64,38 @@ test('Cargo inline table additions follow the last entry without a stray space',
 });
 
 test('Cargo.lock edits change only workspace member versions', () => {
-  const before = [
-    'version = 4',
-    '',
-    '[[package]]',
-    'name = "core"',
-    'version = "0.0.0"',
-    '',
-    '[[package]]',
-    'name = "core"',
-    'version = "0.0.0"',
-    'source = "registry+https://github.com/rust-lang/crates.io-index"',
-    'checksum = "abc"',
-    '',
-    '[[package]]',
-    'name = "app"',
-    'version = "0.0.0"',
-    'dependencies = [',
-    ' "core 0.0.0",',
-    ' "core 0.0.0 (registry+https://github.com/rust-lang/crates.io-index)",',
-    ']',
-    '',
-  ].join('\n');
-  const result = editCargoLock(
-    before,
-    new Map([
-      ['core', '0.1.0'],
-      ['app', '1.0.0'],
-    ]),
+  const registry = 'registry+https://github.com/rust-lang/crates.io-index';
+  const lock = (core: string, app: string) =>
+    [
+      'version = 4',
+      '',
+      '[[package]]',
+      'name = "core"',
+      `version = "${core}"`,
+      '',
+      '[[package]]',
+      'name = "core"',
+      'version = "0.0.0"',
+      `source = "${registry}"`,
+      'checksum = "abc"',
+      '',
+      '[[package]]',
+      'name = "app"',
+      `version = "${app}"`,
+      'dependencies = [',
+      ` "core ${core}",`,
+      ` "core 0.0.0 (${registry})",`,
+      ']',
+      '',
+    ].join('\n');
+  const versions = new Map([
+    ['core', '0.1.0'],
+    ['app', '1.0.0'],
+  ]);
+  expect(editCargoLock(lock('0.0.0', '0.0.0'), versions)).toBe(
+    lock('0.1.0', '1.0.0'),
   );
-  expect(result).toBe(
-    before
-      .replace(
-        'name = "core"\nversion = "0.0.0"\n\n',
-        'name = "core"\nversion = "0.1.0"\n\n',
-      )
-      .replace(
-        'name = "app"\nversion = "0.0.0"',
-        'name = "app"\nversion = "1.0.0"',
-      )
-      .replace(' "core 0.0.0",', ' "core 0.1.0",'),
-  );
-  expect(editCargoLock(before, new Map([['core', '0.0.0']]))).toBe(before);
+  expect(
+    editCargoLock(lock('0.0.0', '0.0.0'), new Map([['core', '0.0.0']])),
+  ).toBe(lock('0.0.0', '0.0.0'));
 });

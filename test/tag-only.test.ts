@@ -367,9 +367,12 @@ test('the prepared commit keeps a tracked Cargo.lock in step for locked builds',
   repo.git(repo.cwd, 'add', '.');
   repo.commit('feat: add server and core');
 
-  const result = repo.run({
+  const settings = {
     pluginConfig: { publish: true, tagOnly: ['cargo:deploy-server'] },
-  });
+  };
+  // A retry restores the checkout from a prepared commit that has Cargo.lock.
+  expect(repo.run({ ...settings, failure: 'after-prepare' }).ok).toBe(false);
+  const result = repo.run(settings);
   expect(result.ok, result.logs).toBe(true);
   const tag = 'cargo/deploy-server@0.1.0';
   const lock = parse(repo.git(repo.remote, 'show', `${tag}:Cargo.lock`));
@@ -380,12 +383,7 @@ test('the prepared commit keeps a tracked Cargo.lock in step for locked builds',
   expect(repo.git(repo.remote, 'show', `${tag}:Cargo.toml`)).toContain(
     'deploy-core = { path = "crates/core", version = "0.1.0" }',
   );
-  const tagged = join(repo.cwd, '..', 'tagged');
-  mkdirSync(tagged);
-  execFileSync('sh', [
-    '-c',
-    `git -C "${repo.remote}" archive "${tag}" | tar -x -C "${tagged}"`,
-  ]);
+  const tagged = repo.clone(tag, 'tagged');
   execFileSync(
     'cargo',
     ['metadata', '--locked', '--offline', '--format-version', '1'],
