@@ -7,7 +7,13 @@ import type { VerifyConditionsContext } from 'semantic-release';
 import { attest, type Bundle, verify } from 'sigstore';
 import { digest } from './hashes.js';
 import { safeFetch } from './http.js';
-import { ciProvider, identityToken, serviceURL } from './npm-identity.js';
+import {
+  ciProvider,
+  githubIdentity,
+  identityToken,
+  jwtClaims,
+  serviceURL,
+} from './npm-identity.js';
 import type { PackagePlan } from './plan-types.js';
 import type { Destination } from './publication-state.js';
 import { releaseError } from './release-io.js';
@@ -232,6 +238,19 @@ export function provenanceBundle(metadata: unknown): Bundle | undefined {
     : undefined;
 }
 
+// Provenance needs GitHub Actions or GitLab CI with a Sigstore-audience identity.
+function provenanceCI(env: NodeJS.ProcessEnv) {
+  const provider = ciProvider(env);
+  if (provider !== 'github' && provider !== 'gitlab') return undefined;
+  return {
+    identity: Boolean(env.SIGSTORE_ID_TOKEN) || githubIdentity(env),
+    visibility:
+      provider === 'github'
+        ? env.GITHUB_REPOSITORY_VISIBILITY
+        : env.CI_PROJECT_VISIBILITY,
+  };
+}
+
 export function validateProvenanceContext(
   context: VerifyConditionsContext,
   dest: Destination,
@@ -239,21 +258,13 @@ export function validateProvenanceContext(
 ) {
   if (dest.provenance !== true) return;
   const env = context.env ?? process.env;
-  const provider = ciProvider(env);
-  if (
-    !['github', 'gitlab'].includes(provider ?? '') ||
-    dest.access === 'restricted'
-  )
+  const ci = provenanceCI(env);
+  if (!ci || dest.access === 'restricted')
     return releaseError(
       'npm provenance requires GitHub Actions or GitLab CI and public package access.',
       'EWORKSPACEPROVENANCE',
     );
-  if (
-    (provider === 'gitlab' && !env.SIGSTORE_ID_TOKEN) ||
-    (provider === 'github' &&
-      !env.SIGSTORE_ID_TOKEN &&
-      !(env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN))
-  )
+  if (!ci.identity)
     return releaseError(
       'npm provenance requires a Sigstore-audience CI identity.',
       'EWORKSPACEPROVENANCE',
@@ -266,11 +277,7 @@ export function validateProvenanceContext(
       'EWORKSPACEPROVENANCE',
     );
   }
-  const visibility =
-    provider === 'github'
-      ? env.GITHUB_REPOSITORY_VISIBILITY
-      : env.CI_PROJECT_VISIBILITY;
-  if (visibility && visibility !== 'public')
+  if (ci.visibility && ci.visibility !== 'public')
     return releaseError(
       'npm provenance requires a public source repository.',
       'EWORKSPACEPROVENANCE',
@@ -289,29 +296,14 @@ export async function createProvenance(
   if (!dest.provenance) return metadata;
   try {
     const env = context.env ?? process.env;
-    const provider = ciProvider(env);
-    if (
-      dest.provenance === 'auto' &&
-      provider === 'github' &&
-      !env.SIGSTORE_ID_TOKEN &&
-      !(env.ACTIONS_ID_TOKEN_REQUEST_URL && env.ACTIONS_ID_TOKEN_REQUEST_TOKEN)
-    )
-      return metadata;
-    if (
-      dest.provenance === 'auto' &&
-      provider === 'gitlab' &&
-      !env.SIGSTORE_ID_TOKEN
-    )
-      return metadata;
-    if (provider !== 'github' && provider !== 'gitlab') {
+    const ci = provenanceCI(env);
+    if (!ci) {
       if (dest.provenance === 'auto') return metadata;
       throw new Error();
     }
+    if (dest.provenance === 'auto' && !ci.identity) return metadata;
     // Unknown visibility is treated as private; callers can explicitly set public.
-    const visibility =
-      provider === 'github'
-        ? env.GITHUB_REPOSITORY_VISIBILITY
-        : env.CI_PROJECT_VISIBILITY;
+    const { visibility } = ci;
     if (
       (dest.access === 'restricted' ||
         visibility === 'private' ||
@@ -320,9 +312,7 @@ export async function createProvenance(
     )
       return metadata;
     const token = await identityToken(env, 'sigstore');
-    const claims: unknown = JSON.parse(
-      Buffer.from(token.split('.')[1] ?? '', 'base64url').toString(),
-    );
+    const claims = jwtClaims(token);
     const publicRepo =
       ((record(claims)
         ? (claims.repository_visibility ?? claims.project_visibility)

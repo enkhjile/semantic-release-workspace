@@ -1,7 +1,10 @@
 import { safeFetch } from './http.js';
-import { identityToken } from './npm-identity.js';
+import { githubIdentity, identityToken } from './npm-identity.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
+
+// PyPI trusted publishing accepts GitHub Actions identities.
+export const hasPythonIdentity = githubIdentity;
 
 async function exchange(origin: string, endpoint: string, token?: string) {
   const request =
