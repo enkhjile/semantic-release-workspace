@@ -1,3 +1,4 @@
+import { constants } from 'node:fs';
 import { access, cp, readFile, symlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -209,6 +210,25 @@ function cargoPackageConfig(
     ...(Object.keys(source).length ? { source } : {}),
   };
 }
+// `npm config get` results per environment object, working directory and
+// key, kept for the process.
+const npmSettings = new WeakMap<object, Map<string, string>>();
+async function npmSetting(
+  context: VerifyConditionsContext,
+  key: string,
+): Promise<string> {
+  const env = context.env ?? process.env;
+  const settings = npmSettings.get(env) ?? new Map<string, string>();
+  npmSettings.set(env, settings);
+  const id = JSON.stringify([context.cwd ?? process.cwd(), key]);
+  const cached = settings.get(id);
+  if (cached !== undefined) return cached;
+  const value = (await command(context, 'npm', ['config', 'get', key]))
+    .toString()
+    .trim();
+  settings.set(id, value);
+  return value;
+}
 export async function destination(
   context: VerifyConditionsContext,
   config: Record<string, unknown>,
@@ -228,28 +248,14 @@ export async function destination(
       : {};
     let configured = options.registry ?? publish.registry;
     if (configured === undefined && pkg.name.startsWith('@')) {
-      configured = (
-        await command(context, 'npm', [
-          'config',
-          'get',
-          `${pkg.name.split('/')[0]}:registry`,
-        ])
-      )
-        .toString()
-        .trim();
+      configured = await npmSetting(
+        context,
+        `${pkg.name.split('/')[0]}:registry`,
+      );
       if (configured === 'undefined') configured = undefined;
     }
-    const registry = url(
-      configured ??
-        (await command(context, 'npm', ['config', 'get', 'registry']))
-          .toString()
-          .trim(),
-    );
-    const nativeAccess = (
-      await command(context, 'npm', ['config', 'get', 'access'])
-    )
-      .toString()
-      .trim();
+    const registry = url(configured ?? (await npmSetting(context, 'registry')));
+    const nativeAccess = await npmSetting(context, 'access');
     let access: unknown;
     if (options.access !== undefined) access = options.access;
     else if (publish.access !== undefined) access = publish.access;
@@ -263,9 +269,7 @@ export async function destination(
         : undefined) ??
       options.tag ??
       publish.tag ??
-      (await command(context, 'npm', ['config', 'get', 'tag']))
-        .toString()
-        .trim();
+      (await npmSetting(context, 'tag'));
     if (
       (access !== null && access !== 'public' && access !== 'restricted') ||
       typeof tag !== 'string' ||
@@ -993,6 +997,9 @@ export async function validateArtifact(
   }
 }
 
+// The ignored-file list of a checkout, per (working directory, root, head),
+// kept for the process.
+const ignoredPaths = new Map<string, string[]>();
 async function stageSource(
   context: VerifyConditionsContext,
   root: string,
@@ -1012,25 +1019,31 @@ async function stageSource(
   await command({ ...context, cwd: source }, 'git', ['read-tree', head]);
   await cp(root, source, {
     recursive: true,
+    // Copy-on-write filesystems clone; others fall back to a copy.
+    mode: constants.COPYFILE_FICLONE,
     filter: (path) =>
       !['.git', 'node_modules', ...(cargo ? ['target'] : [])].includes(
         basename(path),
       ),
   });
   // Preserve all ignore sources, including local info/exclude and core.excludesFile.
-  const ignored = (
-    await command(context, 'git', [
-      'ls-files',
-      '--others',
-      '--ignored',
-      '--directory',
-      '--exclude-standard',
-      '-z',
-    ])
-  )
-    .toString()
-    .split('\0')
-    .filter(Boolean);
+  const key = JSON.stringify([context.cwd, root, head]);
+  const ignored =
+    ignoredPaths.get(key) ??
+    (
+      await command(context, 'git', [
+        'ls-files',
+        '--others',
+        '--ignored',
+        '--directory',
+        '--exclude-standard',
+        '-z',
+      ])
+    )
+      .toString()
+      .split('\0')
+      .filter(Boolean);
+  ignoredPaths.set(key, ignored);
   if (ignored.some((path) => /[\r\n]/.test(path)))
     return releaseError(
       'Ignored paths containing newlines cannot be staged safely.',
