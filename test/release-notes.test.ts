@@ -80,15 +80,20 @@ test('real semantic-release emits isolated notes only for changed npm and Cargo 
   expect(text).toContain('Branch: `main`');
   expect(text).toContain('npm channel: `latest`');
   expect(text).toContain('Cargo uses SemVer');
-  const visible = text.split('```json')[0] ?? '';
-  const lib = visible.split('## `npm:lib@1.1.0`')[1]?.split('\n## ')[0];
-  const cargo = visible.split('## `cargo:core@2.0.0`')[1]?.split('\n## ')[0];
+  const lib = text.split('## `npm:lib@1.1.0`')[1]?.split('\n## ')[0];
+  const cargo = text.split('## `cargo:core@2.0.0`')[1]?.split('\n## ')[0];
   expect(lib).toContain('add library search');
   expect(lib).not.toContain('replace old Rust API');
-  expect(visible).not.toContain('## `npm:app@');
+  expect(text).not.toContain('## `npm:app@');
   expect(cargo).toContain('BREAKING CHANGES');
   expect(cargo).toContain('replace old Rust API');
-  expect(text).toContain('```json');
+  // The plan stays in the journal: release bodies have a size limit.
+  expect(text).toContain('- npm:lib: 1.0.0 → 1.1.0 (minor)');
+  expect(text).toContain(
+    'Planning only; manifests and registries are unchanged.',
+  );
+  expect(text).not.toContain('```json');
+  expect(text).not.toContain('"dependencyUpdates"');
 });
 
 test('pending package notes are retained across a fresh clone and no-change runs create no new output', () => {
@@ -144,6 +149,7 @@ test('channel promotion summarizes retained notes for unchanged package versions
   expect(text).toContain('new application');
   expect(text).toContain('adopt new library API');
   expect(text).toContain('No new changelog entries');
+  expect(text).not.toContain('```json');
 });
 
 test.each(['yes', 0, {}])(
@@ -271,27 +277,41 @@ test('changelog:true remains retryable when discovery finds no packages', () => 
   expect(repo.state().status).toBe('complete');
 });
 
-test('a versionless Cargo path dependency is listed as a path in the notes', () => {
-  const repo = fixture();
-  const files: Record<string, string> = {
-    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n',
-    'crates/core/Cargo.toml':
-      '[package]\nname = "core"\nversion = "1.0.0"\nedition = "2024"\npublish = false\n',
-    'crates/core/src/lib.rs': 'pub fn value() -> u8 { 1 }\n',
-    'crates/app/Cargo.toml':
-      '[package]\nname = "app"\nversion = "1.0.0"\nedition = "2024"\npublish = false\n\n[dependencies]\ncore = { path = "../core" }\n',
-    'crates/app/src/lib.rs': 'pub fn value() -> u8 { core::value() }\n',
-  };
-  for (const [file, contents] of Object.entries(files)) {
-    mkdirSync(join(repo.cwd, file, '..'), { recursive: true });
-    writeFileSync(join(repo.cwd, file), contents);
-  }
-  repo.git(repo.cwd, 'add', '.');
-  repo.commit('chore: add crates');
-  change(repo, 'crates/core/src/lib.rs', 'feat: extend core');
-  change(repo, 'crates/app/src/lib.rs', 'fix: adopt core');
-  const text = notes(repo.run({ dryRun: true }));
-  expect(text).toContain('## `cargo:app@1.0.1` (private)');
-  expect(text).toContain('- cargo:core: path → 1.1.0 (published: 1.1.0).');
-  expect(text).not.toContain('unspecified');
-});
+test.each([
+  ['public', 'public', {}, '', ' (published: 1.1.0)'],
+  ['private', 'private', {}, ' (private)', ''],
+  ['tag-only', 'private', { tagOnly: ['cargo:app'] }, ' (tag-only)', ''],
+  ['private', 'public', {}, ' (private)', ''],
+])(
+  'a versionless Cargo path dependency from a %s crate to a %s crate is listed as a path in the notes',
+  (_app, core, pluginConfig, label, published) => {
+    const repo = fixture();
+    const crate = (name: string, isPrivate: boolean, extra = '') =>
+      `[package]\nname = "${name}"\nversion = "1.0.0"\nedition = "2024"\n${isPrivate ? 'publish = false\n' : ''}${extra}`;
+    const files: Record<string, string> = {
+      'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n',
+      'crates/core/Cargo.toml': crate('core', core === 'private'),
+      'crates/core/src/lib.rs': 'pub fn value() -> u8 { 1 }\n',
+      'crates/app/Cargo.toml': crate(
+        'app',
+        label !== '',
+        '\n[dependencies]\ncore = { path = "../core" }\n',
+      ),
+      'crates/app/src/lib.rs': 'pub fn value() -> u8 { core::value() }\n',
+    };
+    for (const [file, contents] of Object.entries(files)) {
+      mkdirSync(join(repo.cwd, file, '..'), { recursive: true });
+      writeFileSync(join(repo.cwd, file), contents);
+    }
+    repo.git(repo.cwd, 'add', '.');
+    repo.commit('chore: add crates');
+    change(repo, 'crates/core/src/lib.rs', 'feat: extend core');
+    change(repo, 'crates/app/src/lib.rs', 'fix: adopt core');
+    const text = notes(repo.run({ dryRun: true, pluginConfig }));
+    expect(text).toContain(`## \`cargo:app@1.0.1\`${label}`);
+    // Only a published crate's registry manifest carries the published range.
+    expect(text).toContain(`- cargo:core: path → 1.1.0${published}.`);
+    if (!published) expect(text).not.toContain('(published');
+    expect(text).not.toContain('unspecified');
+  },
+);

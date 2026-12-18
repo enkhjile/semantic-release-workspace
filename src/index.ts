@@ -30,7 +30,7 @@ import {
   snapshot,
   writeJournal,
 } from './journal.js';
-import { createVersionPlan } from './planning.js';
+import { createVersionPlan, planJson } from './planning.js';
 import {
   npmVisibilityTimeout,
   preflight,
@@ -172,6 +172,7 @@ export async function generateNotes(
       planning,
       await preflight(config, context, planning),
     );
+    if (context.options.dryRun) context.logger.log(planJson(planning.plan));
     return formatReleaseNotes(context, planning, notes, publishing(config));
   }
   const { current, commits } = await commitsSinceCompletion(context);
