@@ -161,7 +161,9 @@ parent. Unowned root files and empty commits do not release packages.
 `[skip release]` and `[release skip]` skip the whole commit.
 
 Use repository-relative `sharedFiles` globs to attribute shared changes to every
-package. Pass Conventional Commit analyzer options alongside them:
+package whose manifest exists at that commit. A member added later is not
+released by shared changes from before it existed. Pass Conventional Commit
+analyzer options alongside them:
 
 ```js
 export default {
