@@ -663,6 +663,21 @@ async function stageCargoDependencies(
   return stagedCratesIoIndex;
 }
 
+// A packed npm manifest must carry the planned version and frozen publish policy.
+function npmManifestMatches(
+  manifest: Record<string, unknown>,
+  pkg: PackagePlan,
+  dest: Destination,
+): boolean {
+  return (
+    manifest.name === pkg.name &&
+    manifest.version === pkg.nextVersion &&
+    record(manifest.publishConfig) &&
+    manifest.publishConfig.registry === dest.registry &&
+    manifest.publishConfig.tag === dest.tag &&
+    (manifest.publishConfig.access ?? null) === (dest.access ?? null)
+  );
+}
 export async function pack(
   context: VerifyConditionsContext,
   dest: Destination,
@@ -760,14 +775,7 @@ export async function pack(
       const packed = JSON.parse(
         await archiveFile(bytes, 'package/package.json'),
       ) as Record<string, unknown>;
-      if (
-        packed.name !== pkg.name ||
-        packed.version !== pkg.nextVersion ||
-        !record(packed.publishConfig) ||
-        packed.publishConfig.registry !== dest.registry ||
-        packed.publishConfig.tag !== dest.tag ||
-        (packed.publishConfig.access ?? null) !== (dest.access ?? null)
-      )
+      if (!npmManifestMatches(packed, pkg, dest))
         return releaseError(
           'Packed npm manifest differs from the frozen publication policy.',
           'EWORKSPACEARTIFACT',
@@ -989,13 +997,8 @@ export async function validateArtifact(
     );
     if (
       !record(value) ||
-      value.name !== pkg.name ||
-      value.version !== pkg.nextVersion ||
       value.private ||
-      !record(value.publishConfig) ||
-      value.publishConfig.registry !== dest.registry ||
-      value.publishConfig.tag !== dest.tag ||
-      (value.publishConfig.access ?? null) !== (dest.access ?? null)
+      !npmManifestMatches(value, pkg, dest)
     )
       return releaseError(
         'Retained npm manifest differs from the frozen policy.',

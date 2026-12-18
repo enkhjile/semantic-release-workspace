@@ -13,16 +13,43 @@ export function ciProvider(
   if (env.CIRCLECI === 'true') return 'circleci';
   return undefined;
 }
-export function hasIdentity(env: NodeJS.ProcessEnv): boolean {
-  const provider = ciProvider(env);
+// GitHub Actions can mint ID tokens only with id-token permissions.
+export function githubIdentity(env: NodeJS.ProcessEnv): boolean {
   return Boolean(
-    provider &&
-      (env.NPM_ID_TOKEN ||
-        (provider === 'github' &&
-          env.ACTIONS_ID_TOKEN_REQUEST_URL &&
-          env.ACTIONS_ID_TOKEN_REQUEST_TOKEN)),
+    ciProvider(env) === 'github' &&
+      env.ACTIONS_ID_TOKEN_REQUEST_URL &&
+      env.ACTIONS_ID_TOKEN_REQUEST_TOKEN,
   );
 }
+export function hasIdentity(env: NodeJS.ProcessEnv): boolean {
+  return Boolean(ciProvider(env) && env.NPM_ID_TOKEN) || githubIdentity(env);
+}
+// `trustedPublishing` is true, false or auto; auto keeps the previous batch's
+// choice, or uses OIDC when a CI identity is available.
+export function trustedPublishing(
+  context: Pick<VerifyConditionsContext, 'env'>,
+  ecosystem: 'npm' | 'cargo',
+  options: Record<string, unknown>,
+  previous: Destination | undefined,
+  available: (env: NodeJS.ProcessEnv) => boolean,
+): boolean {
+  const setting = options.trustedPublishing ?? 'auto';
+  if (![true, false, 'auto'].includes(setting as boolean | string))
+    return releaseError(
+      `${ecosystem}.trustedPublishing must be true, false or auto.`,
+      'EWORKSPACECONFIG',
+    );
+  return (
+    setting === true ||
+    (setting === 'auto' &&
+      (previous
+        ? previous[`${ecosystem}Auth`] === 'oidc'
+        : available(context.env ?? process.env)))
+  );
+}
+// Decodes claims without verifying them; registries verify signatures.
+export const jwtClaims = (token: string): unknown =>
+  JSON.parse(Buffer.from(token.split('.')[1] ?? '', 'base64url').toString());
 export function serviceURL(value: unknown): string {
   try {
     if (typeof value !== 'string') throw new Error();
@@ -50,9 +77,7 @@ export function serviceURL(value: unknown): string {
 export function identityForAudience(token: string, audience: string): string {
   try {
     const parts = token.split('.');
-    const claims: unknown = JSON.parse(
-      Buffer.from(parts[1] ?? '', 'base64url').toString('utf8'),
-    );
+    const claims = jwtClaims(token);
     if (
       parts.length !== 3 ||
       !parts.every(Boolean) ||
@@ -86,8 +111,7 @@ export async function identityToken(
       ['github', 'gitlab'].includes(ciProvider(env) ?? '')
     )
       return identityForAudience(env.SIGSTORE_ID_TOKEN, audience);
-    if (ciProvider(env) !== 'github' || !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN)
-      throw new Error();
+    if (!githubIdentity(env)) throw new Error();
     const url = new URL(serviceURL(env.ACTIONS_ID_TOKEN_REQUEST_URL));
     url.searchParams.set('audience', audience);
     const response = await safeFetch(url, {

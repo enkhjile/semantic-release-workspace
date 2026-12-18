@@ -9,7 +9,11 @@ import npmFetch from 'npm-registry-fetch';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { archiveFile } from './archive.js';
 import { digest, integrity } from './hashes.js';
-import { hasIdentity, publishingOptions } from './npm-identity.js';
+import {
+  hasIdentity,
+  publishingOptions,
+  trustedPublishing,
+} from './npm-identity.js';
 import { provenanceBundle, sigstorePolicy } from './npm-provenance.js';
 import type { PackagePlan } from './plan-types.js';
 import type { Destination } from './publication-state.js';
@@ -276,12 +280,13 @@ export async function npmPolicy(
   publish: Record<string, unknown>,
   previous?: Destination,
 ): Promise<Pick<Destination, 'npmAuth' | 'provenance' | 'sigstore'>> {
-  const auth = options.trustedPublishing ?? 'auto';
-  if (![true, false, 'auto'].includes(auth as boolean | string))
-    return releaseError(
-      'npm.trustedPublishing must be true, false or auto.',
-      'EWORKSPACECONFIG',
-    );
+  const oidc = trustedPublishing(
+    context,
+    'npm',
+    options,
+    previous,
+    hasIdentity,
+  );
   const config = await npmConfiguration(context);
   const provenance =
     options.provenance ??
@@ -292,12 +297,6 @@ export async function npmPolicy(
       'npm.provenance must be true, false or auto.',
       'EWORKSPACECONFIG',
     );
-  const oidc =
-    auth === true ||
-    (auth === 'auto' &&
-      (previous
-        ? previous.npmAuth === 'oidc'
-        : hasIdentity(context.env ?? process.env)));
   const sigstore = await sigstorePolicy(context, options.sigstore);
   return {
     ...(sigstore ? { sigstore } : {}),

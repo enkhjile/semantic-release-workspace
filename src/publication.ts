@@ -23,6 +23,7 @@ import type {
   Execution,
   PublicationPackage,
 } from './publication-state.js';
+import { hasPythonIdentity } from './python-identity.js';
 import {
   completeCargoDestination,
   destination,
@@ -32,6 +33,7 @@ import {
   validateArtifact,
 } from './registries.js';
 import {
+  type Artifact,
   command,
   fetchRef,
   preparedCommit,
@@ -134,11 +136,9 @@ export async function preflight(
   context: VerifyConditionsContext,
   planning: Planning,
 ): Promise<PublicationPackage[]> {
+  const pending = pendingExecution(planning);
   if (!publishing(config)) {
-    if (
-      planning.current.journal?.status === 'pending' &&
-      planning.current.journal.execution
-    )
+    if (pending)
       return releaseError(
         'Publication is pending; restore publish configuration before retrying.',
         'EWORKSPACEPLAN',
@@ -159,6 +159,8 @@ export async function preflight(
   await manifestChanges(context.cwd ?? process.cwd(), planning.plan);
   const inventory = await discoverWorkspaces(context.cwd ?? process.cwd());
   const result: PublicationPackage[] = [];
+  // Packages with a retained artifact need no new identity or provenance.
+  const unretained: PublicationPackage[] = [];
   for (const pkg of planning.plan.packages.filter(
     (entry) => entry.nextVersion && !entry.private,
   )) {
@@ -167,54 +169,39 @@ export async function preflight(
     );
     if (!source)
       return releaseError('Discovered packages changed.', 'EWORKSPACEPLAN');
-    result.push({
+    const previous = pending?.packages.find((entry) => entry.id === pkg.id);
+    const entry: PublicationPackage = {
       id: pkg.id,
       destination: await destination(
         context,
         config,
         source,
-        planning.current.journal?.status === 'pending'
-          ? planning.current.journal.execution?.packages.find(
-              (entry) => entry.id === pkg.id,
-            )?.destination
-          : undefined,
+        previous?.destination,
       ),
       intent: false,
       published: false,
       tagged: false,
-    });
+    };
+    result.push(entry);
+    if (!previous?.artifact) unretained.push(entry);
   }
-  for (const entry of result) {
-    const retained =
-      planning.current.journal?.status === 'pending' &&
-      planning.current.journal.execution?.packages.find(
-        (pkg) => pkg.id === entry.id,
-      )?.artifact;
-    if (retained) continue;
-    if (entry.destination.pythonAuth === 'oidc' && !context.options.dryRun) {
-      const env = context.env ?? process.env;
-      if (
-        env.GITHUB_ACTIONS !== 'true' ||
-        !env.ACTIONS_ID_TOKEN_REQUEST_URL ||
-        !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN
-      )
-        return releaseError(
-          'Python trusted publishing requires GitHub Actions id-token permissions.',
-          'EWORKSPACEOIDC',
-        );
-    }
+  const env = context.env ?? process.env;
+  for (const entry of unretained) {
     if (
-      entry.destination.npmAuth === 'oidc' &&
-      !hasIdentity(context.env ?? process.env)
+      entry.destination.pythonAuth === 'oidc' &&
+      !context.options.dryRun &&
+      !hasPythonIdentity(env)
     )
+      return releaseError(
+        'Python trusted publishing requires GitHub Actions id-token permissions.',
+        'EWORKSPACEOIDC',
+      );
+    if (entry.destination.npmAuth === 'oidc' && !hasIdentity(env))
       return releaseError(
         'npm trusted publishing requires a supported CI identity and id-token permissions.',
         'EWORKSPACEOIDC',
       );
-    if (
-      entry.destination.cargoAuth === 'oidc' &&
-      !hasCargoIdentity(context.env ?? process.env)
-    )
+    if (entry.destination.cargoAuth === 'oidc' && !hasCargoIdentity(env))
       return releaseError(
         'Cargo trusted publishing requires GitHub Actions identity permissions or a GitLab CRATES_IO_ID_TOKEN.',
         'EWORKSPACEOIDC',
@@ -226,12 +213,43 @@ export async function preflight(
 }
 type RetainedArtifact = Awaited<ReturnType<typeof readArtifact>>;
 
+// Reads a retained artifact, checks it was retained on top of `prepared` and
+// validates its bytes and npm provenance. `beforeValidation` runs between.
+export async function verifyRetained(
+  context: VerifyConditionsContext,
+  retained: {
+    artifact: Artifact;
+    prepared: string;
+    destination: Destination;
+    pkg: PackagePlan;
+    head: string;
+  },
+  parentError: string,
+  beforeValidation?: () => Promise<void>,
+): Promise<RetainedArtifact> {
+  const { artifact, prepared, destination, pkg, head } = retained;
+  const contents = await readArtifact(context, artifact);
+  if ((await git(context, 'rev-parse', `${artifact.commit}^`)) !== prepared)
+    return releaseError(parentError, 'EWORKSPACEARTIFACT');
+  await beforeValidation?.();
+  await validateArtifact(destination, pkg, contents.bytes, contents.metadata);
+  if (destination.ecosystem === 'npm')
+    await verifyProvenance(
+      context,
+      destination,
+      pkg,
+      contents.bytes,
+      contents.metadata,
+      head,
+    );
+  return contents;
+}
+
 async function verifiedArtifact(
   context: VerifyConditionsContext,
   planning: Planning,
   execution: Execution,
   entry: PublicationPackage,
-  cached?: RetainedArtifact,
 ): Promise<RetainedArtifact> {
   const pkg = planning.plan.packages.find((pkg) => pkg.id === entry.id);
   if (
@@ -244,31 +262,17 @@ async function verifiedArtifact(
       'Retained artifact belongs to a different release.',
       'EWORKSPACEARTIFACT',
     );
-  const artifact = cached ?? (await readArtifact(context, entry.artifact));
-  if (
-    (await git(context, 'rev-parse', `${entry.artifact.commit}^`)) !==
-    execution.prepared
-  )
-    return releaseError(
-      'Retained artifact parent does not match this release.',
-      'EWORKSPACEARTIFACT',
-    );
-  await validateArtifact(
-    entry.destination,
-    pkg,
-    artifact.bytes,
-    artifact.metadata,
-  );
-  if (entry.destination.ecosystem === 'npm')
-    await verifyProvenance(
-      context,
-      entry.destination,
+  return verifyRetained(
+    context,
+    {
+      artifact: entry.artifact,
+      prepared: execution.prepared,
+      destination: entry.destination,
       pkg,
-      artifact.bytes,
-      artifact.metadata,
-      planning.plan.head,
-    );
-  return artifact;
+      head: planning.plan.head,
+    },
+    'Retained artifact parent does not match this release.',
+  );
 }
 
 async function retainedArtifacts(
@@ -285,6 +289,65 @@ async function retainedArtifacts(
     );
   }
   return retained;
+}
+
+const pendingExecution = (planning: Planning) =>
+  planning.current.journal?.status === 'pending'
+    ? planning.current.journal.execution
+    : undefined;
+
+// npm proves a version by integrity, Cargo and Python by SHA-256.
+export const expectedProof = (dest: Destination, artifact?: Artifact) =>
+  dest.ecosystem === 'npm' ? artifact?.integrity : artifact?.sha256;
+
+const registryConflict = (pkg: PackagePlan) =>
+  releaseError(
+    `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
+    'EWORKSPACECONFLICT',
+  );
+
+// Probes the registry and rejects a version this batch did not upload.
+async function registryVersion(
+  context: VerifyConditionsContext,
+  entry: PublicationPackage,
+  pkg: PackagePlan,
+  metadata: unknown,
+): Promise<string | null> {
+  const found = await probe(
+    context,
+    entry.destination,
+    pkg,
+    // Python probes use retained file metadata only after an upload intent.
+    entry.destination.ecosystem === 'python' && !entry.intent
+      ? undefined
+      : metadata,
+  );
+  if (
+    found !== null &&
+    (!entry.intent ||
+      found !== expectedProof(entry.destination, entry.artifact))
+  )
+    return registryConflict(pkg);
+  return found;
+}
+
+// Probes with exponential backoff until the registry reports a version; null
+// when the timeout or attempt limit runs out first.
+async function pollProbe(
+  probe: () => Promise<string | null>,
+  timeout: number,
+  { attempts = Infinity, maxDelay = Infinity } = {},
+): Promise<string | null> {
+  const deadline = performance.now() + timeout;
+  for (let attempt = 0; ; attempt++) {
+    const found = await probe();
+    if (found !== null) return found;
+    const remaining = deadline - performance.now();
+    if (attempt + 1 >= attempts || remaining <= 0) return null;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(250 * 2 ** attempt, maxDelay, remaining)),
+    );
+  }
 }
 export async function preparePublication(
   config: Record<string, unknown>,
@@ -318,10 +381,7 @@ export async function preparePublication(
     packages: entries,
     ...(tagOnly.length ? { tagOnly } : {}),
   };
-  const previous =
-    planning.current.journal?.status === 'pending'
-      ? planning.current.journal.execution
-      : undefined;
+  const previous = pendingExecution(planning);
   if (previous) {
     if (
       previous.prepared !== prepared ||
@@ -349,23 +409,12 @@ export async function preparePublication(
         'Publication package is missing from its plan.',
         'EWORKSPACEJOURNAL',
       );
-    const found = await probe(
+    await registryVersion(
       context,
-      entry.destination,
+      entry,
       pkg,
-      entry.destination.ecosystem === 'python' && !entry.intent
-        ? undefined
-        : retained.get(entry.id)?.metadata,
+      retained.get(entry.id)?.metadata,
     );
-    const expected =
-      entry.destination.ecosystem === 'npm'
-        ? entry.artifact?.integrity
-        : entry.artifact?.sha256;
-    if (found !== null && (!entry.intent || found !== expected))
-      return releaseError(
-        `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
-        'EWORKSPACECONFLICT',
-      );
   }
   await writeJournal(
     context,
@@ -382,26 +431,20 @@ async function waitForCargoDependency(
   pkg: PackagePlan,
   checksum: string,
 ): Promise<void> {
-  const deadline = performance.now() + 300_000;
-  let delay = 250;
-  while (true) {
-    const found = await probe(context, destination, pkg);
-    if (found === checksum) return;
-    if (found !== null)
-      return releaseError(
-        'Dependency checksum conflicts with this batch.',
-        'EWORKSPACECONFLICT',
-      );
-    const remaining = deadline - performance.now();
-    if (remaining <= 0)
-      return releaseError(
-        'A published Cargo dependency is not yet visible. Retry this same batch.',
-      );
-    await new Promise((resolve) =>
-      setTimeout(resolve, Math.min(delay, remaining)),
+  const found = await pollProbe(
+    () => probe(context, destination, pkg),
+    300_000,
+    { maxDelay: 10_000 },
+  );
+  if (found === null)
+    return releaseError(
+      'A published Cargo dependency is not yet visible. Retry this same batch.',
     );
-    delay = Math.min(delay * 2, 10_000);
-  }
+  if (found !== checksum)
+    return releaseError(
+      'Dependency checksum conflicts with this batch.',
+      'EWORKSPACECONFLICT',
+    );
 }
 export async function publishPackages(
   config: Record<string, unknown>,
@@ -515,31 +558,17 @@ export async function publishPackages(
         }
         await persist();
       }
-      const artifact = await verifiedArtifact(
-        context,
-        planning,
-        execution,
-        entry,
-        retained.get(id),
-      );
-      const expected =
-        entry.destination.ecosystem === 'npm'
-          ? entry.artifact.integrity
-          : entry.artifact.sha256;
+      // Artifacts retained before this run were verified above and are unchanged.
+      const artifact =
+        retained.get(id) ??
+        (await verifiedArtifact(context, planning, execution, entry));
       if (!entry.published) {
-        const found = await probe(
+        const found = await registryVersion(
           context,
-          entry.destination,
+          entry,
           pkg,
-          entry.destination.ecosystem === 'python' && !entry.intent
-            ? undefined
-            : artifact.metadata,
+          artifact.metadata,
         );
-        if (found !== null && (!entry.intent || found !== expected))
-          return releaseError(
-            `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
-            'EWORKSPACECONFLICT',
-          );
         if (found === null) {
           entry.intent = true;
           await persist();
@@ -556,30 +585,16 @@ export async function publishPackages(
           } catch (error) {
             if (record(error) && error.code === 'EWORKSPACEOIDC') throw error;
             // A lost response is uncertain: recover only with matching registry proof.
-            const deadline =
-              performance.now() +
-              (entry.destination.ecosystem === 'npm'
+            const confirmed = await pollProbe(
+              () => probe(context, entry.destination, pkg, artifact.metadata),
+              entry.destination.ecosystem === 'npm'
                 ? npmVisibilityTimeout(config)
-                : Infinity);
-            for (let attempt = 0; ; attempt++) {
-              const confirmed = await probe(
-                context,
-                entry.destination,
-                pkg,
-                artifact.metadata,
-              );
-              if (confirmed === expected) break;
-              if (confirmed !== null)
-                return releaseError(
-                  `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
-                  'EWORKSPACECONFLICT',
-                );
-              const remaining = deadline - performance.now();
-              if (attempt === 4 || remaining <= 0) throw error;
-              await new Promise((resolve) =>
-                setTimeout(resolve, Math.min(250 * 2 ** attempt, remaining)),
-              );
-            }
+                : Infinity,
+              { attempts: 5 },
+            );
+            if (confirmed === null) throw error;
+            if (confirmed !== expectedProof(entry.destination, entry.artifact))
+              return registryConflict(pkg);
           }
         }
       }

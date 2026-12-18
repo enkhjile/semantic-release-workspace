@@ -2,21 +2,20 @@ import type { VerifyConditionsContext } from 'semantic-release';
 import { safeFetch } from './http.js';
 import {
   ciProvider,
+  githubIdentity,
   identityForAudience,
   identityToken,
   serviceURL,
+  trustedPublishing,
 } from './npm-identity.js';
 import type { Destination } from './publication-state.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
 export function hasCargoIdentity(env: NodeJS.ProcessEnv): boolean {
-  const provider = ciProvider(env);
-  return Boolean(
-    (provider === 'github' &&
-      env.ACTIONS_ID_TOKEN_REQUEST_URL &&
-      env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) ||
-      (provider === 'gitlab' && env.CRATES_IO_ID_TOKEN),
+  return (
+    githubIdentity(env) ||
+    (ciProvider(env) === 'gitlab' && Boolean(env.CRATES_IO_ID_TOKEN))
   );
 }
 export function cargoPolicy(
@@ -24,19 +23,15 @@ export function cargoPolicy(
   options: Record<string, unknown>,
   previous?: Destination,
 ): Pick<Destination, 'cargoAuth'> {
-  const setting = options.trustedPublishing ?? 'auto';
-  if (![true, false, 'auto'].includes(setting as boolean | string))
-    return releaseError(
-      'cargo.trustedPublishing must be true, false or auto.',
-      'EWORKSPACECONFIG',
-    );
-  const enabled =
-    setting === true ||
-    (setting === 'auto' &&
-      (previous
-        ? previous.cargoAuth === 'oidc'
-        : hasCargoIdentity(context.env ?? process.env)));
-  return enabled ? { cargoAuth: 'oidc' } : {};
+  return trustedPublishing(
+    context,
+    'cargo',
+    options,
+    previous,
+    hasCargoIdentity,
+  )
+    ? { cargoAuth: 'oidc' }
+    : {};
 }
 
 export const cargoUserAgent =
