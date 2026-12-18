@@ -111,7 +111,7 @@ test('tag-only packages are versioned and tagged on the prepared commit without 
   ).toMatchObject({ name: 'deploy-server', version: '1.1.0' });
   if (!result.result) throw new Error('Expected a release');
   expect(result.result.nextRelease.notes).toContain(
-    '## cargo:deploy-server@1.1.0 (tag-only)',
+    '## `cargo:deploy-server@1.1.0` (tag-only)',
   );
   expect(result.result.nextRelease.notes).toContain(
     'cargo:deploy-server: 1.0.0 → 1.1.0 (minor, tag-only)',

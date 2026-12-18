@@ -265,8 +265,8 @@ test('npm and Cargo packages sharing a directory retain both histories in one ch
   result = repo.run(settings);
   expect(result.ok, result.logs).toBe(true);
   const next = released(repo, 'npm/lib@1.1.1', 'CHANGELOG.md');
-  expect(next.match(/## npm:lib@1\.1\.0/g)).toHaveLength(1);
-  expect(next.match(/## cargo:notes-core@1\.1\.0/g)).toHaveLength(1);
+  expect(next.match(/## `npm:lib@1\.1\.0`/g)).toHaveLength(1);
+  expect(next.match(/## `cargo:notes-core@1\.1\.0`/g)).toHaveLength(1);
   expect(next).toContain('cargo:notes-core@1.1.1');
 });
 
@@ -442,9 +442,9 @@ test('reenabling changelogs retains the last generated history across releases w
   result = repo.run(settings);
   expect(result.ok, result.logs).toBe(true);
   const text = released(repo, 'npm/lib@1.1.2', 'CHANGELOG.md');
-  expect(text).toContain('## npm:lib@1.1.0');
-  expect(text).toContain('## npm:lib@1.1.2');
-  expect(text).not.toContain('## npm:lib@1.1.1');
+  expect(text).toContain('## `npm:lib@1.1.0`');
+  expect(text).toContain('## `npm:lib@1.1.2`');
+  expect(text).not.toContain('## `npm:lib@1.1.1`');
 });
 
 test('independent npm and Cargo releases retain unchanged members in the root history', async () => {
@@ -455,14 +455,14 @@ test('independent npm and Cargo releases retain unchanged members in the root hi
   let result = repo.run(settings, repo.clone());
   expect(result.ok, result.logs).toBe(true);
   const cargo = released(repo, 'cargo/notes-core@1.1.0', 'CHANGELOG.md');
-  expect(cargo).toContain('## npm:lib@1.1.0');
-  expect(cargo).toContain('## cargo:notes-core@1.1.0');
+  expect(cargo).toContain('## `npm:lib@1.1.0`');
+  expect(cargo).toContain('## `cargo:notes-core@1.1.0`');
   change(repo, 'packages/lib/index.js', 'fix: later npm release');
   result = repo.run(settings);
   expect(result.ok, result.logs).toBe(true);
   const text = released(repo, 'npm/lib@1.1.1', 'CHANGELOG.md');
-  expect(text.match(/## npm:lib@1\.1\.0/g)).toHaveLength(1);
-  expect(text.match(/## cargo:notes-core@1\.1\.0/g)).toHaveLength(1);
+  expect(text.match(/## `npm:lib@1\.1\.0`/g)).toHaveLength(1);
+  expect(text.match(/## `cargo:notes-core@1\.1\.0`/g)).toHaveLength(1);
 });
 
 test('non-UTF-8 changelogs fail before publication or source-byte changes', async () => {
@@ -498,7 +498,7 @@ test('the root changelog contains released public members only', async () => {
   const changes = repo.state().planning.releaseNotes.changelogs;
   expect(changes).toHaveLength(1);
   expect(changes[0].path).toBe('CHANGELOG.md');
-  expect(changes[0].after).toContain('## npm:lib@1.1.0');
+  expect(changes[0].after).toContain('## `npm:lib@1.1.0`');
   expect(changes[0].after).not.toContain('npm:app@');
   expect(changes[0].after).not.toContain('cargo:notes-core@');
 });
@@ -544,6 +544,6 @@ test('merging independent branch histories retains a shared committed root prefa
   expect(text).toContain('independent main library');
   expect(text).toContain('independent next crate');
   expect(text.match(/Maintainer-authored release history\./g)).toHaveLength(1);
-  expect(text.match(/## npm:lib@1\.2\.0/g)).toHaveLength(1);
-  expect(text.match(/## cargo:notes-core@2\.0\.0/g)).toHaveLength(1);
+  expect(text.match(/## `npm:lib@1\.2\.0`/g)).toHaveLength(1);
+  expect(text.match(/## `cargo:notes-core@2\.0\.0`/g)).toHaveLength(1);
 });

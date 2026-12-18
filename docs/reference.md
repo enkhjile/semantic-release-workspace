@@ -295,7 +295,13 @@ that library.
 
 Release notes group attributed Conventional Commits and dependency changes by
 package, label private and tag-only packages, name actual npm destination tags, and use the
-source commit's date. Unchanged packages get no new entry. A collapsible JSON
+source commit's date. Each package section starts with a heading such as
+``## `cargo:core@1.1.0` (private)``; the code span keeps renderers from turning
+`name@version` into an email link. A dependency line gives the source
+requirement, the prepared one and the published one; a Cargo path dependency
+without a version shows `path` as its source, for example
+`- cargo:core: path → 1.1.0 (published: 1.1.0).`
+Unchanged packages get no new entry. A collapsible JSON
 plan and the plugin's publish result expose package versions, commits, dependency
 field locations, private and tag-only flags, and ordered groups.
 

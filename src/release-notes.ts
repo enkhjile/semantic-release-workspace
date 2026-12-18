@@ -102,7 +102,7 @@ export async function notesForRelease(
           '',
           ...pkg.dependencyUpdates.map(
             (update) =>
-              `- ${update.dependency}: ${update.from ?? 'unspecified'} → ${update.to} (published: ${update.publishedRange}).`,
+              `- ${update.dependency}: ${update.from ?? 'path'} → ${update.to} (published: ${update.publishedRange}).`,
           ),
         ].join('\n')
       : '';
@@ -162,7 +162,7 @@ export function formatReleaseNotes(
       );
       const label = planned && visibility(planned);
       return [
-        `## ${pkg.id}@${pkg.version}${label ? ` (${label})` : ''}`,
+        `## \`${pkg.id}@${pkg.version}\`${label ? ` (${label})` : ''}`,
         '',
         pkg.notes,
         '',

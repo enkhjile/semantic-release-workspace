@@ -117,9 +117,9 @@ test('official GitHub plugin publishes one aggregate alpha release and leaves dr
       target_commitish: 'alpha',
     },
   });
-  expect(writes[0].body.body).toContain('## npm:core@2.1.0-alpha.1');
+  expect(writes[0].body.body).toContain('## `npm:core@2.1.0-alpha.1`');
   expect(writes[0].body.body).toContain('add JavaScript feature');
-  expect(writes[0].body.body).toContain('## cargo:adapter@3.0.1-alpha.1');
+  expect(writes[0].body.body).toContain('## `cargo:adapter@3.0.1-alpha.1`');
   expect(writes[0].body.body).toContain('correct Rust adapter');
   expect(repo.service.state().uploads).toEqual([
     'cargo:adapter@3.0.1-alpha.1',
