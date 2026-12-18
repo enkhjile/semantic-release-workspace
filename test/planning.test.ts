@@ -46,10 +46,9 @@ function plan(
   const result = f.run({ dryRun: true, pluginConfig }, directory);
   expect(result.ok, result.logs).toBe(true);
   if (!result.result) throw new Error('Expected a release preview');
-  expect(
-    result.result.nextRelease.notes,
-    result.result.nextRelease.notes,
-  ).toMatch(planBlock);
+  // Release bodies have a size limit, so the plan JSON is only logged.
+  expect(result.result.nextRelease.notes).not.toMatch(planBlock);
+  expect(result.logs).toMatch(planBlock);
   return planFrom(result);
 }
 

@@ -323,12 +323,15 @@ package, label private and tag-only packages, name actual npm destination tags, 
 source commit's date. Each package section starts with a heading such as
 ``## `cargo:core@1.1.0` (private)``; the code span keeps renderers from turning
 `name@version` into an email link. A dependency line gives the source
-requirement, the prepared one and the published one; a Cargo path dependency
-without a version shows `path` as its source, for example
-`- cargo:core: path → 1.1.0 (published: 1.1.0).`
-Unchanged packages get no new entry. A collapsible JSON
-plan and the plugin's publish result expose package versions, commits, dependency
-field locations, private and tag-only flags, and ordered groups.
+requirement and the prepared one; a Cargo path dependency without a version
+shows `path` as its source, for example `- cargo:core: path → 1.1.0.` When both
+packages are published, the line adds the requirement written into the published
+manifest, for example `- npm:lib: workspace:^ → workspace:^ (published: ^1.1.0).`
+Unchanged packages get no new entry. A collapsible list gives each planned
+version and whether the batch publishes. The full plan, with commits, dependency
+field locations, private and tag-only flags and ordered groups, is not in the
+release body: `--dry-run` logs it as JSON, and the plugin's publish result
+returns it.
 
 Set `changelog: true` to generate **one root `CHANGELOG.md`**, with a section for
 each released public or tag-only package and its independent version. The default is `false`;

@@ -917,15 +917,17 @@ test('a declared prerelease placeholder is bumped from its release version on ev
   writeFileSync(join(repo.cwd, 'packages/app/index.js'), 'export {};');
   repo.git(repo.cwd, 'add', '.');
   repo.commit('feat: add app');
-  const planned = (result: ReturnType<typeof repo.run>) => {
+  // Dry runs log the plan; releases record it in the branch journal.
+  const planned = (result: ReturnType<typeof repo.run>, branch?: string) => {
     expect(result.ok, result.logs).toBe(true);
-    return planFrom(result).packages?.[0]?.nextVersion;
+    const plan = branch ? repo.state(branch).planning.plan : planFrom(result);
+    return plan.packages?.[0]?.nextVersion;
   };
   expect(planned(repo.run({ branches, dryRun: true }))).toBe('0.1.0');
   checkout(repo, 'beta');
-  expect(planned(repo.run({ branches }))).toBe('0.1.0-beta.1');
+  expect(planned(repo.run({ branches }), 'beta')).toBe('0.1.0-beta.1');
   writeFileSync(join(repo.cwd, 'packages/app/index.js'), 'export const a = 1;');
   repo.git(repo.cwd, 'add', '.');
   repo.commit('fix: adjust app');
-  expect(planned(repo.run({ branches }))).toBe('0.1.0-beta.2');
+  expect(planned(repo.run({ branches }), 'beta')).toBe('0.1.0-beta.2');
 });
