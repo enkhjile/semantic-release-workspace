@@ -78,11 +78,12 @@ function editToml(source: string, edit: Edit): string {
     .sort((a, b) => b.path.length - a.path.length)[0];
   if (inline && inline.node.value.type === 'TOMLInlineTable') {
     const value = inline.node.value;
+    const entry = `${keyText(edit.field.slice(inline.path.length))} = ${JSON.stringify(edit.value)}`;
+    const last = value.body.at(-1);
+    // Follow the last entry so the table keeps its own spacing before `}`.
+    if (last) return replace([last.range[1], last.range[1]], `, ${entry}`);
     const end = value.range[1] - 1;
-    return replace(
-      [end, end],
-      `${value.body.length ? ', ' : ''}${keyText(edit.field.slice(inline.path.length))} = ${JSON.stringify(edit.value)} `,
-    );
+    return replace([end, end], ` ${entry} `);
   }
   const table = tables
     .filter((entry) => prefix(entry.path, edit.field))
@@ -98,6 +99,61 @@ function editToml(source: string, edit: Edit): string {
     [offset, offset],
     `${offset && source[offset - 1] !== '\n' ? newline : ''}${keyText(edit.field.slice(table.path.length))} = ${JSON.stringify(edit.value)}${newline}`,
   );
+}
+
+// Sets workspace member versions in Cargo.lock text. Members are the entries
+// without a `source`; a dependency names a version only when it is ambiguous.
+export function editCargoLock(
+  source: string,
+  versions: Map<string, string>,
+): string {
+  const tables = parseTOML(source).body[0].body.filter(
+    (node): node is AST.TOMLTable =>
+      node.type === 'TOMLTable' &&
+      node.kind === 'array' &&
+      node.resolvedKey[0] === 'package',
+  );
+  const field = (table: AST.TOMLTable, key: string) =>
+    table.body.find(
+      (node) =>
+        node.key.keys.length === 1 &&
+        (node.key.keys[0]?.type === 'TOMLBare'
+          ? node.key.keys[0].name
+          : node.key.keys[0]?.value) === key,
+    )?.value;
+  const edits: { range: [number, number]; text: string }[] = [];
+  const renamed = new Map<string, string>();
+  for (const table of tables) {
+    const name = field(table, 'name');
+    const version = field(table, 'version');
+    if (
+      field(table, 'source') ||
+      name?.type !== 'TOMLValue' ||
+      version?.type !== 'TOMLValue'
+    )
+      continue;
+    const next = versions.get(String(name.value));
+    if (!next || next === version.value) continue;
+    edits.push({ range: version.range, text: JSON.stringify(next) });
+    renamed.set(`${name.value} ${version.value}`, `${name.value} ${next}`);
+  }
+  for (const table of tables) {
+    const dependencies = field(table, 'dependencies');
+    if (dependencies?.type !== 'TOMLArray') continue;
+    for (const element of dependencies.elements) {
+      const next =
+        element.type === 'TOMLValue' && renamed.get(String(element.value));
+      if (next)
+        edits.push({ range: element.range, text: JSON.stringify(next) });
+    }
+  }
+  return edits
+    .sort((a, b) => b.range[0] - a.range[0])
+    .reduce(
+      (text, { range, text: value }) =>
+        text.slice(0, range[0]) + value + text.slice(range[1]),
+      source,
+    );
 }
 
 export function editManifest(
@@ -169,19 +225,49 @@ export async function manifestChanges(
   }
   for (const change of plan.stagingDependencies ?? [])
     add(change.manifestPath, { field: change.field, value: change.to });
-  return Promise.all(
-    [...edits]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(async ([path, changes]) => {
-        const before = await readReleaseFile(root, path);
-        if (before === null)
-          throw new SemanticReleaseError(
-            `Release manifest is missing: ${path}.`,
-            'EWORKSPACEMANIFEST',
-          );
-        return { path, before, after: editManifest(path, before, changes) };
-      }),
+  const changes: ManifestChange[] = await Promise.all(
+    [...edits].map(async ([path, changes]) => {
+      const before = await readReleaseFile(root, path);
+      if (before === null)
+        throw new SemanticReleaseError(
+          `Release manifest is missing: ${path}.`,
+          'EWORKSPACEMANIFEST',
+        );
+      return { path, before, after: editManifest(path, before, changes) };
+    }),
   );
+  const lock = await cargoLockChange(root, plan);
+  if (lock) changes.push(lock);
+  return changes.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+// A tracked Cargo.lock follows the member versions so `--locked` builds work
+// at the prepared commit.
+async function cargoLockChange(
+  root: string,
+  plan: ReleasePlan,
+): Promise<ManifestChange | undefined> {
+  const versions = new Map<string, string>();
+  for (const pkg of plan.packages) {
+    const version = pkg.nextVersion ?? pkg.currentVersion;
+    if (pkg.ecosystem === 'cargo' && version) versions.set(pkg.name, version);
+  }
+  if (
+    !versions.size ||
+    !(await git(
+      { cwd: root },
+      'ls-tree',
+      '--name-only',
+      plan.head,
+      '--',
+      'Cargo.lock',
+    ))
+  )
+    return undefined;
+  const before = await readReleaseFile(root, 'Cargo.lock');
+  if (before === null) return undefined;
+  const after = editCargoLock(before, versions);
+  return after === before ? undefined : { path: 'Cargo.lock', before, after };
 }
 
 export async function applyManifests(
