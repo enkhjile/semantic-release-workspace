@@ -4,7 +4,7 @@ import SemanticReleaseError from '@semantic-release/error';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { gt, prerelease, valid } from 'semver';
 import { parse } from 'smol-toml';
-import { attributeCommits, packageId, sharedPatterns } from './attribution.js';
+import { attributeCommits, packageId } from './attribution.js';
 import {
   branchType,
   checkPackageBranches,
@@ -12,7 +12,11 @@ import {
   releaseRoute,
 } from './branches.js';
 import { coordinateDependencies } from './dependencies.js';
-import { discoverWorkspaces, tagOnlyIds } from './discovery.js';
+import {
+  discoverWorkspaces,
+  sharedFileEntries,
+  tagOnlyIds,
+} from './discovery.js';
 import {
   baseline,
   type GitContext,
@@ -158,7 +162,7 @@ export async function createVersionPlan(
     context,
     inventory.packages,
     needed,
-    sharedPatterns(config.sharedFiles, inventory.packages),
+    sharedFileEntries(inventory, config.sharedFiles),
   );
   for (const { pkg, version, covered } of baselines) {
     const id = packageId(pkg);

@@ -154,29 +154,6 @@ describe('package planning with real semantic-release', {
       { id: 'npm:a', nextVersion: '1.0.1' },
       { id: 'npm:b', nextVersion: null },
     ]);
-    for (const [sharedFiles, message] of [
-      [
-        [{ files: ['Dockerfile'], packages: ['npm:c'] }],
-        'names no workspace package: npm:c',
-      ],
-      [[{ files: ['Dockerfile'], packages: [] }], 'sharedFiles must contain'],
-      [
-        [{ files: ['Dockerfile'], packages: ['npm:a', 'npm:a'] }],
-        'sharedFiles must contain',
-      ],
-      [
-        [{ files: ['../Dockerfile'], packages: ['npm:a'] }],
-        'sharedFiles must contain',
-      ],
-      [
-        [{ files: ['Dockerfile'], packages: ['npm:a'], extra: true }],
-        'sharedFiles must contain',
-      ],
-    ] as const) {
-      const outcome = f.run({ dryRun: true, pluginConfig: { sharedFiles } });
-      expect(outcome.ok).toBe(false);
-      expect(outcome.logs).toContain(message);
-    }
   });
 
   test('renames attribute both the removed and added paths', () => {

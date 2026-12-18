@@ -1,65 +1,10 @@
 import { basename, matchesGlob, posix } from 'node:path';
-import SemanticReleaseError from '@semantic-release/error';
 import { executeGit, type GitContext, gitOutput } from './journal.js';
 import type { Commit } from './plan-types.js';
-import { record } from './workspace-files.js';
-import type { WorkspacePackage } from './workspace-types.js';
+import type { SharedFiles, WorkspacePackage } from './workspace-types.js';
 
 export function packageId(pkg: WorkspacePackage): string {
   return `${pkg.ecosystem}:${pkg.name}`;
-}
-// Shared globs and the package ids they count for; null means every package.
-export interface SharedFiles {
-  patterns: string[];
-  packages: Set<string> | null;
-}
-const globPattern = (item: unknown): item is string =>
-  typeof item === 'string' &&
-  item.length > 0 &&
-  !/^(?:!|\/|[a-z]:)/i.test(item) &&
-  !item.includes('\\') &&
-  !item.split('/').includes('..');
-export function sharedPatterns(
-  value: unknown,
-  packages: WorkspacePackage[],
-): SharedFiles[] {
-  if (value === undefined) return [];
-  const invalid = (): never => {
-    throw new SemanticReleaseError(
-      'sharedFiles must contain repository-relative glob patterns or { files, packages } entries listing unique package ids such as cargo:my-app.',
-      'EWORKSPACECONFIG',
-    );
-  };
-  if (!Array.isArray(value)) return invalid();
-  const ids = new Set(packages.map(packageId));
-  return value.map((entry: unknown) => {
-    if (globPattern(entry))
-      return { patterns: [posix.normalize(entry)], packages: null };
-    if (
-      !record(entry) ||
-      Object.keys(entry).some((key) => key !== 'files' && key !== 'packages') ||
-      !Array.isArray(entry.files) ||
-      !entry.files.length ||
-      !entry.files.every(globPattern) ||
-      !Array.isArray(entry.packages) ||
-      !entry.packages.length ||
-      !entry.packages.every((id) => typeof id === 'string') ||
-      new Set(entry.packages).size !== entry.packages.length
-    )
-      return invalid();
-    for (const id of entry.packages as string[])
-      if (!ids.has(id))
-        throw new SemanticReleaseError(
-          `sharedFiles names no workspace package: ${id}.`,
-          'EWORKSPACECONFIG',
-        );
-    return {
-      patterns: (entry.files as string[]).map((pattern) =>
-        posix.normalize(pattern),
-      ),
-      packages: new Set(entry.packages as string[]),
-    };
-  });
 }
 // Output lines per Git process; missing objects echo their name.
 const checkChunk = 10_000;
@@ -92,11 +37,11 @@ export async function attributeCommits(
     const owners = new Set<string>();
     const shared = new Set<string>();
     for (const path of output.split('\0').filter(Boolean)) {
-      for (const entry of sharedFiles)
-        if (entry.patterns.some((pattern) => matchesGlob(path, pattern)))
-          for (const pkg of packages)
-            if (!entry.packages || entry.packages.has(packageId(pkg)))
-              shared.add(packageId(pkg));
+      // Once every package shares the commit, no glob can add another.
+      if (shared.size < packages.length)
+        for (const entry of sharedFiles)
+          if (entry.patterns.some((pattern) => matchesGlob(path, pattern)))
+            for (const id of entry.packages) shared.add(id);
       const candidates = packages.filter(
         (pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`),
       );
