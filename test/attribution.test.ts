@@ -80,15 +80,13 @@ test('initial root commits and shared glob overrides retain their owners', async
     [],
   );
   expect(root.get('cargo:root-crate')?.[0]?.hash).toBe(f.anchor);
-  f.git(f.cwd, 'add', 'Cargo.toml');
-  f.commit('chore: add root crate');
+  f.change('chore: add root crate');
   f.file('package.json', '{"name":"root","workspaces":["packages/*"]}');
-  f.git(f.cwd, 'add', 'package.json');
-  const hash = f.commit('fix: shared root');
+  const shared = f.change('fix: shared root');
   const all = await attributeCommits(
     { cwd: f.cwd, env: process.env },
     inventory.packages,
-    [{ hash, message: 'fix: shared root' }],
+    [shared],
     ['package.json'],
   );
   expect([...all.values()].every((commits) => commits.length === 1)).toBe(true);
