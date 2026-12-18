@@ -6,9 +6,9 @@ import { gt, prerelease, valid } from 'semver';
 import { parse } from 'smol-toml';
 import { attributeCommits, packageId, sharedPatterns } from './attribution.js';
 import {
-  branchType,
   checkPackageBranches,
   nextPackageVersion,
+  ownSeries,
   releaseRoute,
 } from './branches.js';
 import { coordinateDependencies } from './dependencies.js';
@@ -70,10 +70,7 @@ export async function createVersionPlan(
   const cargo = rawCargo === undefined ? {} : parse(rawCargo);
   const workspace = record(cargo.workspace) ? cargo.workspace : {};
   const eligible = (version: string) =>
-    !prerelease(version) ||
-    (branchType(context) === 'prerelease' &&
-      prerelease(version)?.slice(0, -1).join('.') ===
-        String(context.branch.prerelease));
+    !prerelease(version) || ownSeries(context, version);
   const completed = current.history;
   const ancestors = new Set(
     (await git(context, 'rev-list', '--topo-order', current.head)).split('\n'),

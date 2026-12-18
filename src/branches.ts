@@ -1,11 +1,22 @@
 import type { VerifyConditionsContext } from 'semantic-release';
-import { gte, inc, major, minor, patch, prerelease, validRange } from 'semver';
+import { gte, inc, prerelease, validRange } from 'semver';
 import type { Journal } from './journal.js';
 import type { PackagePlan, ReleasePlan, ReleaseType } from './plan-types.js';
 import { comparableVersion, pythonVersion } from './python-versions.js';
 import { releaseError } from './release-io.js';
 export function branchType(context: VerifyConditionsContext): string {
   return 'type' in context.branch ? String(context.branch.type) : 'release';
+}
+// Whether a prerelease version belongs to this prerelease branch's series.
+export function ownSeries(
+  context: VerifyConditionsContext,
+  version: string,
+): boolean {
+  return (
+    branchType(context) === 'prerelease' &&
+    prerelease(version)?.slice(0, -1).join('.') ===
+      String(context.branch.prerelease)
+  );
 }
 export function releaseRoute(
   context: VerifyConditionsContext,
@@ -49,18 +60,18 @@ export function nextPackageVersion(
     branchType(context) === 'prerelease'
       ? String(context.branch.prerelease)
       : undefined;
-  // Like semantic-release for a prerelease from another channel, a SemVer
-  // version outside this branch's prerelease series (such as a declared
-  // 0.0.0-development placeholder) is bumped from its release version.
-  // Python stages are ordered, so a later stage stays a baseline to exceed.
-  const series = current ? prerelease(current) : null;
+  // semantic-release bumps a prerelease from another channel from its release
+  // version; this extends that to release branches, so a SemVer version outside
+  // this branch's series (such as a declared 0.0.0-development placeholder)
+  // counts as its release version. Python stages are ordered, so a later stage
+  // stays a baseline to exceed.
   if (
     ecosystem !== 'python' &&
     current &&
-    series &&
-    String(series[0]) !== preid
+    prerelease(current) &&
+    !ownSeries(context, current)
   )
-    current = `${major(current)}.${minor(current)}.${patch(current)}`;
+    current = current.slice(0, current.indexOf('-'));
   const next = current ? inc(current, type) : '1.0.0';
   if (!next)
     return releaseError(

@@ -189,9 +189,10 @@ its first release (`1.0.0-<preid>.1` on a prerelease branch); invalid versions f
 A prerelease baseline outside the branch's own prerelease series, such as a
 declared `0.0.0-development` placeholder, counts as its release version
 (`0.0.0`) and is bumped by the commit type: a `feat:` gives `0.1.0`, or
-`0.1.0-<preid>.1` on a prerelease branch. This follows semantic-release's rule
-for a last release from another channel; only versions in the branch's own
-series continue its prerelease counter. Python stages are ordered instead: a
+`0.1.0-<preid>.1` on a prerelease branch. semantic-release does this for a
+last release from another channel on prerelease branches; the plugin also does
+it on release branches. Only versions in the branch's own series (`<preid>.<n>`)
+continue its prerelease counter. Python stages are ordered instead: a
 declared `1.2.0b1` on an `alpha` branch fails with `EWORKSPACEVERSION` rather
 than planning an older stage.
 Each package retains its own unreleased commits across other packages' batches.

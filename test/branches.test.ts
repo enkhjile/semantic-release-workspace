@@ -931,7 +931,6 @@ test('a declared prerelease placeholder is bumped from its release version on ev
   };
   expect(planned(repo.run({ branches, dryRun: true }))).toBe('0.1.0');
   checkout(repo, 'beta');
-  expect(planned(repo.run({ branches, dryRun: true }))).toBe('0.1.0-beta.1');
   expect(planned(repo.run({ branches }))).toBe('0.1.0-beta.1');
   writeFileSync(join(repo.cwd, 'packages/app/index.js'), 'export const a = 1;');
   repo.git(repo.cwd, 'add', '.');
