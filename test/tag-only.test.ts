@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
@@ -111,7 +112,7 @@ test('tag-only packages are versioned and tagged on the prepared commit without 
   ).toMatchObject({ name: 'deploy-server', version: '1.1.0' });
   if (!result.result) throw new Error('Expected a release');
   expect(result.result.nextRelease.notes).toContain(
-    '## cargo:deploy-server@1.1.0 (tag-only)',
+    '## `cargo:deploy-server@1.1.0` (tag-only)',
   );
   expect(result.result.nextRelease.notes).toContain(
     'cargo:deploy-server: 1.0.0 → 1.1.0 (minor, tag-only)',
@@ -347,4 +348,46 @@ test('a uv application without a build system can be tag-only', async () => {
     packages: [],
     tagOnly: [{ id: 'python:deploy-api', tagged: true }],
   });
+});
+
+test('the prepared commit keeps a tracked Cargo.lock in step for locked builds', () => {
+  const repo = fixture();
+  write(repo.cwd, {
+    'Cargo.toml':
+      '[workspace]\nmembers = ["apps/*", "crates/*"]\nresolver = "3"\n\n[workspace.dependencies]\ndeploy-core = { path = "crates/core" }\n',
+    'crates/core/Cargo.toml':
+      '[package]\nname = "deploy-core"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n',
+    'crates/core/src/lib.rs': 'pub fn value() -> u8 { 1 }\n',
+    'apps/server/Cargo.toml':
+      '[package]\nname = "deploy-server"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[dependencies]\ndeploy-core.workspace = true\n',
+    'apps/server/src/main.rs': 'fn main() { deploy_core::value(); }\n',
+    '.gitignore': 'target/\n',
+  });
+  execFileSync('cargo', ['generate-lockfile', '--offline'], { cwd: repo.cwd });
+  repo.git(repo.cwd, 'add', '.');
+  repo.commit('feat: add server and core');
+
+  const settings = {
+    pluginConfig: { publish: true, tagOnly: ['cargo:deploy-server'] },
+  };
+  // A retry restores the checkout from a prepared commit that has Cargo.lock.
+  expect(repo.run({ ...settings, failure: 'after-prepare' }).ok).toBe(false);
+  const result = repo.run(settings);
+  expect(result.ok, result.logs).toBe(true);
+  const tag = 'cargo/deploy-server@0.1.0';
+  const lock = parse(repo.git(repo.remote, 'show', `${tag}:Cargo.lock`));
+  expect(lock.package).toEqual([
+    { name: 'deploy-core', version: '0.1.0' },
+    { name: 'deploy-server', version: '0.1.0', dependencies: ['deploy-core'] },
+  ]);
+  expect(repo.git(repo.remote, 'show', `${tag}:Cargo.toml`)).toContain(
+    'deploy-core = { path = "crates/core", version = "0.1.0" }',
+  );
+  const tagged = repo.clone(tag, 'tagged');
+  execFileSync(
+    'cargo',
+    ['metadata', '--locked', '--offline', '--format-version', '1'],
+    { cwd: tagged, stdio: 'ignore' },
+  );
+  expect(repo.git(repo.cwd, 'status', '--porcelain')).toBe('');
 });

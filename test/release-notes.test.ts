@@ -81,11 +81,11 @@ test('real semantic-release emits isolated notes only for changed npm and Cargo 
   expect(text).toContain('npm channel: `latest`');
   expect(text).toContain('Cargo uses SemVer');
   const visible = text.split('```json')[0] ?? '';
-  const lib = visible.split('## npm:lib@1.1.0')[1]?.split('\n## ')[0];
-  const cargo = visible.split('## cargo:core@2.0.0')[1]?.split('\n## ')[0];
+  const lib = visible.split('## `npm:lib@1.1.0`')[1]?.split('\n## ')[0];
+  const cargo = visible.split('## `cargo:core@2.0.0`')[1]?.split('\n## ')[0];
   expect(lib).toContain('add library search');
   expect(lib).not.toContain('replace old Rust API');
-  expect(visible).not.toContain('## npm:app@');
+  expect(visible).not.toContain('## `npm:app@');
   expect(cargo).toContain('BREAKING CHANGES');
   expect(cargo).toContain('replace old Rust API');
   expect(text).toContain('```json');
@@ -172,7 +172,7 @@ test('package notes use the same breaking-note parser options as version analysi
       pluginConfig: { parserOpts: { noteKeywords: ['MIGRATION'] } },
     }),
   );
-  expect(text).toContain('## npm:lib@2.0.0');
+  expect(text).toContain('## `npm:lib@2.0.0`');
   expect(text).toContain('BREAKING CHANGES');
   expect(text).toContain('replace the old library API');
 });
@@ -214,7 +214,7 @@ test('summaries use the source commit date and actual npm tag without inventing 
   );
   expect(text).toContain('Source date: 2001-02-03');
   expect(text).toContain('npm channel: `preview`\n');
-  expect(text).toContain('## npm:app@1.0.1 (private)');
+  expect(text).toContain('## `npm:app@1.0.1` (private)');
 });
 
 test('relative root presets resolve consistently for version analysis and package notes', () => {
@@ -233,7 +233,7 @@ test('relative root presets resolve consistently for version analysis and packag
   const text = notes(
     repo.run({ dryRun: true, pluginConfig: { config: './notes-preset.cjs' } }),
   );
-  expect(text).toContain('## npm:lib@2.0.0');
+  expect(text).toContain('## `npm:lib@2.0.0`');
   expect(text).toContain('root configured migration');
 });
 
@@ -253,7 +253,7 @@ test('an existing release heading stays attached to its notes below the newly ge
     .planning.releaseNotes.changelogs.find(
       (change: { path: string }) => change.path === 'CHANGELOG.md',
     ).after;
-  expect(text.indexOf('## npm:lib@1.1.0')).toBeLessThan(
+  expect(text.indexOf('## `npm:lib@1.1.0`')).toBeLessThan(
     text.indexOf('## 0.9.0'),
   );
   expect(text).toContain('## 0.9.0\n\nOld release notes.');
@@ -269,4 +269,29 @@ test('changelog:true remains retryable when discovery finds no packages', () => 
   const retry = repo.run(settings, repo.clone());
   expect(retry.ok, retry.logs).toBe(true);
   expect(repo.state().status).toBe('complete');
+});
+
+test('a versionless Cargo path dependency is listed as a path in the notes', () => {
+  const repo = fixture();
+  const files: Record<string, string> = {
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n',
+    'crates/core/Cargo.toml':
+      '[package]\nname = "core"\nversion = "1.0.0"\nedition = "2024"\npublish = false\n',
+    'crates/core/src/lib.rs': 'pub fn value() -> u8 { 1 }\n',
+    'crates/app/Cargo.toml':
+      '[package]\nname = "app"\nversion = "1.0.0"\nedition = "2024"\npublish = false\n\n[dependencies]\ncore = { path = "../core" }\n',
+    'crates/app/src/lib.rs': 'pub fn value() -> u8 { core::value() }\n',
+  };
+  for (const [file, contents] of Object.entries(files)) {
+    mkdirSync(join(repo.cwd, file, '..'), { recursive: true });
+    writeFileSync(join(repo.cwd, file), contents);
+  }
+  repo.git(repo.cwd, 'add', '.');
+  repo.commit('chore: add crates');
+  change(repo, 'crates/core/src/lib.rs', 'feat: extend core');
+  change(repo, 'crates/app/src/lib.rs', 'fix: adopt core');
+  const text = notes(repo.run({ dryRun: true }));
+  expect(text).toContain('## `cargo:app@1.0.1` (private)');
+  expect(text).toContain('- cargo:core: path → 1.1.0 (published: 1.1.0).');
+  expect(text).not.toContain('unspecified');
 });

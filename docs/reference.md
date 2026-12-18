@@ -161,7 +161,13 @@ parent. Unowned root files and empty commits do not release packages.
 `[skip release]` and `[release skip]` skip the whole commit.
 
 Use repository-relative `sharedFiles` globs to attribute shared changes to every
-package. Pass Conventional Commit analyzer options alongside them:
+package whose manifest exists at that commit. A member added later is not
+released by shared changes from before it existed. To give a glob to only some
+packages, use a `{ files, packages }` entry with
+[package ids](#tag-only-packages) such as `cargo:server`; an unknown id fails
+with `EWORKSPACECONFIG`. Shared entries add packages to a commit and never take
+a path from the package that owns it. Pass Conventional Commit analyzer options
+alongside them:
 
 ```js
 export default {
@@ -171,7 +177,12 @@ export default {
     [
       'semantic-release-workspace',
       {
-        sharedFiles: ['shared/**', 'build.config.js'],
+        sharedFiles: [
+          'shared/**',
+          'build.config.js',
+          // Only the deployed applications are built by the Dockerfile.
+          { files: ['Dockerfile'], packages: ['cargo:server', 'cargo:worker'] },
+        ],
         // preset, config, presetConfig, parserOpts, releaseRules
       },
     ],
@@ -186,6 +197,15 @@ completed ancestor history or a newer `npm/<name>@<version>`,
 `cargo/<name>@<version>` or `python/<normalized-name>@<version>` tag released
 from this branch's history, then its declared version. For npm/Cargo, a package with no version starts at `1.0.0` on
 its first release (`1.0.0-<preid>.1` on a prerelease branch); invalid versions fail.
+A prerelease baseline outside the branch's own prerelease series, such as a
+declared `0.0.0-development` placeholder, counts as its release version
+(`0.0.0`) and is bumped by the commit type: a `feat:` gives `0.1.0`, or
+`0.1.0-<preid>.1` on a prerelease branch. semantic-release does this for a
+last release from another channel on prerelease branches; the plugin also does
+it on release branches. Only versions in the branch's own series (`<preid>.<n>`)
+continue its prerelease counter. Python stages are ordered instead: a
+declared `1.2.0b1` on an `alpha` branch fails with `EWORKSPACEVERSION` rather
+than planning an older stage.
 Each package retains its own unreleased commits across other packages' batches.
 Inherited Cargo versions are planned independently and written into prepared
 member manifests.
@@ -269,8 +289,10 @@ commit's manifest. Like every private package it is never packed, probed or
 uploaded, so it needs no registry configuration or credentials. Its
 `npm/<name>@<version>`, `cargo/<name>@<version>` or
 `python/<normalized-name>@<version>` tag points to the prepared commit, so a build from that tag sees the new
-manifest version. The plugin does not update lockfiles: a Cargo build from the
-tag with `--locked` fails because `Cargo.lock` still records the source version.
+manifest version. When the source commit tracks a root `Cargo.lock`, the
+prepared commit also sets its workspace member versions, so a Cargo build from
+the tag with `--locked` works. Other lockfiles, such as `package-lock.json` or
+`uv.lock`, keep the source versions.
 
 Tag-only packages count as private for dependencies. When a published npm
 package or crate is released in a batch and depends on a tag-only package, planning
@@ -295,7 +317,13 @@ that library.
 
 Release notes group attributed Conventional Commits and dependency changes by
 package, label private and tag-only packages, name actual npm destination tags, and use the
-source commit's date. Unchanged packages get no new entry. A collapsible JSON
+source commit's date. Each package section starts with a heading such as
+``## `cargo:core@1.1.0` (private)``; the code span keeps renderers from turning
+`name@version` into an email link. A dependency line gives the source
+requirement, the prepared one and the published one; a Cargo path dependency
+without a version shows `path` as its source, for example
+`- cargo:core: path → 1.1.0 (published: 1.1.0).`
+Unchanged packages get no new entry. A collapsible JSON
 plan and the plugin's publish result expose package versions, commits, dependency
 field locations, private and tag-only flags, and ordered groups.
 

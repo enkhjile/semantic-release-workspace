@@ -20,3 +20,9 @@ export interface WorkspaceInventory {
     | null;
   packages: WorkspacePackage[];
 }
+
+// Shared globs and the package ids whose commits they join.
+export interface SharedFiles {
+  patterns: string[];
+  packages: Set<string>;
+}

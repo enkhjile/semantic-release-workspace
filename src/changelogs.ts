@@ -158,7 +158,7 @@ export async function changelogChanges(
   const entries = packages
     .map(
       (pkg) =>
-        `## ${pkg.id}@${pkg.version} (${notes.date})\n\nChannel: \`${pkg.channel ?? 'default'}\`\n\n${pkg.notes}`,
+        `## \`${pkg.id}@${pkg.version}\` (${notes.date})\n\nChannel: \`${pkg.channel ?? 'default'}\`\n\n${pkg.notes}`,
     )
     .join('\n\n');
   return [

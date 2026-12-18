@@ -4,15 +4,19 @@ import SemanticReleaseError from '@semantic-release/error';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { gt, prerelease, valid } from 'semver';
 import { parse } from 'smol-toml';
-import { attributeCommits, packageId, sharedPatterns } from './attribution.js';
+import { attributeCommits, packageId } from './attribution.js';
 import {
-  branchType,
   checkPackageBranches,
   nextPackageVersion,
+  ownSeries,
   releaseRoute,
 } from './branches.js';
 import { coordinateDependencies } from './dependencies.js';
-import { discoverWorkspaces, tagOnlyIds } from './discovery.js';
+import {
+  discoverWorkspaces,
+  sharedFileEntries,
+  tagOnlyIds,
+} from './discovery.js';
 import {
   baseline,
   type GitContext,
@@ -70,10 +74,7 @@ export async function createVersionPlan(
   const cargo = rawCargo === undefined ? {} : parse(rawCargo);
   const workspace = record(cargo.workspace) ? cargo.workspace : {};
   const eligible = (version: string) =>
-    !prerelease(version) ||
-    (branchType(context) === 'prerelease' &&
-      prerelease(version)?.slice(0, -1).join('.') ===
-        String(context.branch.prerelease));
+    !prerelease(version) || ownSeries(context, version);
   const completed = current.history;
   const ancestors = new Set(
     (await git(context, 'rev-list', '--topo-order', current.head)).split('\n'),
@@ -158,7 +159,7 @@ export async function createVersionPlan(
     context,
     inventory.packages,
     needed,
-    sharedPatterns(config.sharedFiles),
+    sharedFileEntries(inventory, config.sharedFiles),
   );
   for (const { pkg, version, covered } of baselines) {
     const id = packageId(pkg);

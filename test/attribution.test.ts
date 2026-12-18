@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { attributeCommits } from '../src/attribution.js';
-import { discoverWorkspaces } from '../src/discovery.js';
+import { discoverWorkspaces, sharedFileEntries } from '../src/discovery.js';
 import { fixture, roots } from './fixtures/repository.js';
 
 afterEach(() => {
@@ -20,7 +20,11 @@ function repo() {
     file(`packages/${name}/package.json`, JSON.stringify({ name }));
   f.git(f.cwd, 'add', '.');
   f.commit('chore: setup');
-  return { ...f, file };
+  function change(message: string) {
+    f.git(f.cwd, 'add', '.');
+    return { hash: f.commit(message), message };
+  }
+  return { ...f, file, change };
 }
 
 test('first-parent merge attribution excludes changes already on the main branch', async () => {
@@ -76,11 +80,57 @@ test('initial root commits and shared glob overrides retain their owners', async
     [],
   );
   expect(root.get('cargo:root-crate')?.[0]?.hash).toBe(f.anchor);
+  f.change('chore: add root crate');
+  f.file('package.json', '{"name":"root","workspaces":["packages/*"]}');
+  const shared = f.change('fix: shared root');
   const all = await attributeCommits(
     { cwd: f.cwd, env: process.env },
     inventory.packages,
-    [{ hash: f.anchor, message: 'chore: initialize fixture' }],
-    ['package.json'],
+    [shared],
+    sharedFileEntries(inventory, ['package.json']),
   );
   expect([...all.values()].every((commits) => commits.length === 1)).toBe(true);
+});
+
+test('shared changes skip packages whose manifest does not exist at that commit', async () => {
+  const f = repo();
+  f.file('shared.config', 'before');
+  const before = f.change('fix: shared before c');
+  f.file('packages/c/package.json', JSON.stringify({ name: 'c' }));
+  const created = f.change('test(c): add c');
+  f.file('shared.config', 'after');
+  const after = f.change('fix: shared after c');
+  const inventory = await discoverWorkspaces(f.cwd);
+  const owners = await attributeCommits(
+    { cwd: f.cwd, env: process.env },
+    inventory.packages,
+    [after, created, before],
+    sharedFileEntries(inventory, ['shared.config']),
+  );
+  expect(owners.get('npm:a')).toEqual([after, before]);
+  expect(owners.get('npm:c')).toEqual([after, created]);
+});
+
+test('a shared entry with packages counts only for those packages and keeps path owners', async () => {
+  const f = repo();
+  f.file('Dockerfile', 'FROM scratch');
+  f.file('packages/b/index.js', 'b');
+  const commit = f.change('fix: rebuild image');
+  const inventory = await discoverWorkspaces(f.cwd);
+  const attribute = (sharedFiles: unknown) =>
+    attributeCommits(
+      { cwd: f.cwd, env: process.env },
+      inventory.packages,
+      [commit],
+      sharedFileEntries(inventory, sharedFiles),
+    );
+  const owners = await attribute([
+    { files: ['Dockerfile'], packages: ['npm:a'] },
+  ]);
+  expect(owners.get('npm:a')).toEqual([commit]);
+  expect(owners.get('npm:b')).toEqual([commit]);
+  const only = await attribute([
+    { files: ['packages/b/**'], packages: ['npm:a'] },
+  ]);
+  expect(only.get('npm:b')).toEqual([commit]);
 });

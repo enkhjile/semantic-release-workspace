@@ -110,8 +110,8 @@ test.each(['channel-write', 'generate-notes'] as const)(
     const before = service.state();
     result = repo.run({ ...settings, dryRun: true });
     expect(result.ok, result.logs).toBe(true);
-    expect(JSON.stringify(result.result)).toContain('## npm:a@1.2.0');
-    expect(JSON.stringify(result.result)).not.toContain('## npm:a@1.1.0');
+    expect(JSON.stringify(result.result)).toContain('## `npm:a@1.2.0`');
+    expect(JSON.stringify(result.result)).not.toContain('## `npm:a@1.1.0`');
     expect(repo.refs()).toBe(refs);
     expect(service.state().uploads).toEqual(before.uploads);
     expect(service.state().npmTags).toEqual(before.npmTags);
@@ -171,9 +171,9 @@ test.each(['channel-write', 'generate-notes'] as const)(
     expect(service.state().npmTags.b.latest).toBe('2.0.0');
     expect(service.state().uploads).toEqual(uploads);
     if (failure === 'generate-notes') {
-      expect(JSON.stringify(result.result)).toContain('## npm:b@2.0.0');
-      expect(JSON.stringify(result.result)).toContain('## npm:a@1.2.0');
-      expect(JSON.stringify(result.result)).not.toContain('## npm:a@1.2.1');
+      expect(JSON.stringify(result.result)).toContain('## `npm:b@2.0.0`');
+      expect(JSON.stringify(result.result)).toContain('## `npm:a@1.2.0`');
+      expect(JSON.stringify(result.result)).not.toContain('## `npm:a@1.2.1`');
     }
     expect(
       JSON.parse(

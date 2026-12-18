@@ -20,7 +20,12 @@ Starting with core at 1.0.0 and app at 2.0.0:
 | `fix(app): adopt core 1.1.0` in app's manifest/source | app → 2.0.1; its committed dependency requirement is preserved |
 | `docs: clarify usage`                                 | No release                                                     |
 
-**Changed paths select packages, not commit scopes.** Releasing core does not
+**Changed paths select packages, not commit scopes.** Files outside every
+package, such as a root build file, release nothing unless you list them in
+[`sharedFiles`](https://github.com/enkhjile/semantic-release-workspace/blob/main/docs/reference.md#package-versions-and-dependencies):
+`sharedFiles: ['Cargo.lock', { files: ['Dockerfile'], packages: ['cargo:server'] }]`
+gives `Cargo.lock` changes to every package and `Dockerfile` changes to
+`cargo:server` only. Releasing core does not
 automatically release app or upgrade app's dependencies. Commit dependency and
 lockfile updates yourself. Native local references such as `workspace:*` are
 converted to registry requirements during packaging; use explicit version

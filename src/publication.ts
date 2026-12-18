@@ -9,6 +9,7 @@ import {
   type ManifestChange,
   manifestChanges,
   readReleaseFile,
+  releaseFile,
 } from './manifests.js';
 import { hasIdentity } from './npm-identity.js';
 import {
@@ -645,11 +646,7 @@ export async function recoverManifests(
     const changelog = current.journal.planning?.releaseNotes?.changelogs.find(
       (change) => change.path === path,
     );
-    if (
-      (!/(?:^|\/)(?:package\.json|Cargo\.toml|pyproject\.toml)$/.test(path) &&
-        !changelog) ||
-      path.split('/').includes('..')
-    )
+    if ((!releaseFile(path) && !changelog) || path.split('/').includes('..'))
       return releaseError(
         'Prepared commit contains unexpected files.',
         'EWORKSPACEARTIFACT',

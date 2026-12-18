@@ -1,41 +1,23 @@
-import { matchesGlob, posix } from 'node:path';
-import SemanticReleaseError from '@semantic-release/error';
-import { type GitContext, gitOutput } from './journal.js';
+import { basename, matchesGlob, posix } from 'node:path';
+import { executeGit, type GitContext, gitOutput } from './journal.js';
 import type { Commit } from './plan-types.js';
-import type { WorkspacePackage } from './workspace-types.js';
+import type { SharedFiles, WorkspacePackage } from './workspace-types.js';
 
 export function packageId(pkg: WorkspacePackage): string {
   return `${pkg.ecosystem}:${pkg.name}`;
 }
-export function sharedPatterns(value: unknown): string[] {
-  if (value === undefined) return [];
-  if (
-    !Array.isArray(value) ||
-    !value.every(
-      (item) =>
-        typeof item === 'string' &&
-        item.length > 0 &&
-        !/^(?:!|\/|[a-z]:)/i.test(item) &&
-        !item.includes('\\') &&
-        !item.split('/').includes('..'),
-    )
-  ) {
-    throw new SemanticReleaseError(
-      'sharedFiles must contain repository-relative glob patterns.',
-      'EWORKSPACECONFIG',
-    );
-  }
-  return value.map((pattern) => posix.normalize(pattern));
-}
+// Output lines per Git process; missing objects echo their name.
+const checkChunk = 10_000;
 export async function attributeCommits(
   context: GitContext,
   packages: WorkspacePackage[],
   commits: Commit[],
-  sharedFiles: string[],
+  sharedFiles: SharedFiles[],
 ) {
-  const attributed = new Map(
-    packages.map((pkg) => [packageId(pkg), [] as Commit[]]),
-  );
+  const changes: { commit: Commit; owners: Set<string> }[] = [];
+  // A shared change counts only for packages whose manifest exists at that
+  // commit, so a member added later does not inherit older shared history.
+  const checks: { object: string; owners: Set<string>; id: string }[] = [];
   for (const commit of commits) {
     // No rename detection yields both source deletions and destination additions.
     // Select merge diff behavior explicitly; -m also compares other parents.
@@ -53,11 +35,13 @@ export async function attributeCommits(
       '--',
     );
     const owners = new Set<string>();
+    const shared = new Set<string>();
     for (const path of output.split('\0').filter(Boolean)) {
-      if (sharedFiles.some((pattern) => matchesGlob(path, pattern))) {
-        for (const pkg of packages) owners.add(packageId(pkg));
-        continue;
-      }
+      // Once every package shares the commit, no glob can add another.
+      if (shared.size < packages.length)
+        for (const entry of sharedFiles)
+          if (entry.patterns.some((pattern) => matchesGlob(path, pattern)))
+            for (const id of entry.packages) shared.add(id);
       const candidates = packages.filter(
         (pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`),
       );
@@ -72,7 +56,30 @@ export async function attributeCommits(
           owners.add(packageId(pkg));
       }
     }
-    for (const id of owners) attributed.get(id)?.push(commit);
+    for (const pkg of packages) {
+      const id = packageId(pkg);
+      if (!shared.has(id) || owners.has(id)) continue;
+      const manifest = posix.join(pkg.path, basename(pkg.manifestPath));
+      checks.push({ object: `${commit.hash}:${manifest}`, owners, id });
+    }
+    changes.push({ commit, owners });
   }
+  for (let start = 0; start < checks.length; start += checkChunk) {
+    const chunk = checks.slice(start, start + checkChunk);
+    const types = (
+      await executeGit(
+        context,
+        ['cat-file', '--batch-check=%(objecttype)', '--buffer'],
+        chunk.map(({ object }) => `${object}\n`).join(''),
+      )
+    ).split('\n');
+    for (const [index, { owners, id }] of chunk.entries())
+      if (types[index] === 'blob') owners.add(id);
+  }
+  const attributed = new Map(
+    packages.map((pkg) => [packageId(pkg), [] as Commit[]]),
+  );
+  for (const { commit, owners } of changes)
+    for (const id of owners) attributed.get(id)?.push(commit);
   return attributed;
 }

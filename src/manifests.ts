@@ -14,6 +14,7 @@ import SemanticReleaseError from '@semantic-release/error';
 import { type AST, parseTOML } from 'toml-eslint-parser';
 import { git } from './journal.js';
 import type { ReleasePlan } from './plan-types.js';
+import { readGitFile } from './release-io.js';
 import { record } from './workspace-files.js';
 
 export interface Edit {
@@ -23,6 +24,14 @@ export interface Edit {
 const equal = (a: string[], b: string[]) =>
   JSON.stringify(a) === JSON.stringify(b);
 const prefix = (a: string[], b: string[]) => a.every((key, i) => key === b[i]);
+const keyName = (key: AST.TOMLBare | AST.TOMLQuoted) =>
+  key.type === 'TOMLBare' ? key.name : key.value;
+const splice = (source: string, range: [number, number], text: string) =>
+  source.slice(0, range[0]) + text + source.slice(range[1]);
+// Paths a prepared commit may change, besides the frozen root changelog.
+export const releaseFile = (path: string) =>
+  path === 'Cargo.lock' ||
+  /(?:^|\/)(?:package\.json|Cargo\.toml|pyproject\.toml)$/.test(path);
 const keyText = (keys: string[]) =>
   keys
     .map((key) => (/^[\w-]+$/.test(key) ? key : JSON.stringify(key)))
@@ -38,12 +47,7 @@ function editToml(source: string, edit: Edit): string {
   }[] = [{ path: [], node: ast.body[0] }];
   function walk(nodes: AST.TOMLKeyValue[], base: string[]) {
     for (const node of nodes) {
-      const path = [
-        ...base,
-        ...node.key.keys.map((key) =>
-          key.type === 'TOMLBare' ? key.name : key.value,
-        ),
-      ];
+      const path = [...base, ...node.key.keys.map(keyName)];
       entries.push({ path, base, node });
       if (node.value.type === 'TOMLInlineTable') walk(node.value.body, path);
     }
@@ -57,7 +61,7 @@ function editToml(source: string, edit: Edit): string {
     }
   }
   const replace = (range: [number, number], value: string) =>
-    source.slice(0, range[0]) + value + source.slice(range[1]);
+    splice(source, range, value);
   const exact = entries.find((entry) => equal(entry.path, edit.field));
   if (exact) return replace(exact.node.value.range, JSON.stringify(edit.value));
   const inheritedTable = tables.find((entry) => equal(entry.path, edit.field));
@@ -78,11 +82,12 @@ function editToml(source: string, edit: Edit): string {
     .sort((a, b) => b.path.length - a.path.length)[0];
   if (inline && inline.node.value.type === 'TOMLInlineTable') {
     const value = inline.node.value;
+    const entry = `${keyText(edit.field.slice(inline.path.length))} = ${JSON.stringify(edit.value)}`;
+    const last = value.body.at(-1);
+    // Follow the last entry so the table keeps its own spacing before `}`.
+    if (last) return replace([last.range[1], last.range[1]], `, ${entry}`);
     const end = value.range[1] - 1;
-    return replace(
-      [end, end],
-      `${value.body.length ? ', ' : ''}${keyText(edit.field.slice(inline.path.length))} = ${JSON.stringify(edit.value)} `,
-    );
+    return replace([end, end], ` ${entry} `);
   }
   const table = tables
     .filter((entry) => prefix(entry.path, edit.field))
@@ -98,6 +103,55 @@ function editToml(source: string, edit: Edit): string {
     [offset, offset],
     `${offset && source[offset - 1] !== '\n' ? newline : ''}${keyText(edit.field.slice(table.path.length))} = ${JSON.stringify(edit.value)}${newline}`,
   );
+}
+
+// Sets workspace member versions in Cargo.lock text. Members are the entries
+// without a `source`; a dependency names a version only when it is ambiguous.
+export function editCargoLock(
+  source: string,
+  versions: Map<string, string>,
+): string {
+  const tables = parseTOML(source).body[0].body.filter(
+    (node): node is AST.TOMLTable =>
+      node.type === 'TOMLTable' &&
+      node.kind === 'array' &&
+      node.resolvedKey[0] === 'package',
+  );
+  const field = (table: AST.TOMLTable, key: string) =>
+    table.body.find((node) => equal(node.key.keys.map(keyName), [key]))?.value;
+  const edits: { range: [number, number]; text: string }[] = [];
+  // Versioned dependency references, "name old" to "name new".
+  const references = new Map<string, string>();
+  for (const table of tables) {
+    const name = field(table, 'name');
+    const version = field(table, 'version');
+    if (
+      field(table, 'source') ||
+      name?.type !== 'TOMLValue' ||
+      version?.type !== 'TOMLValue'
+    )
+      continue;
+    const next = versions.get(String(name.value));
+    if (!next || next === version.value) continue;
+    edits.push({ range: version.range, text: JSON.stringify(next) });
+    references.set(`${name.value} ${version.value}`, `${name.value} ${next}`);
+  }
+  for (const table of tables) {
+    const dependencies = field(table, 'dependencies');
+    if (dependencies?.type !== 'TOMLArray') continue;
+    for (const element of dependencies.elements) {
+      const next =
+        element.type === 'TOMLValue' && references.get(String(element.value));
+      if (next)
+        edits.push({ range: element.range, text: JSON.stringify(next) });
+    }
+  }
+  return edits
+    .sort((a, b) => b.range[0] - a.range[0])
+    .reduce(
+      (text, { range, text: value }) => splice(text, range, value),
+      source,
+    );
 }
 
 export function editManifest(
@@ -144,6 +198,7 @@ export async function manifestChanges(
   plan: ReleasePlan,
 ): Promise<ManifestChange[]> {
   const edits = new Map<string, Edit[]>();
+  const cargoVersions = new Map<string, string>();
   const add = (path: string, edit: Edit) =>
     edits.set(path, [...(edits.get(path) ?? []), edit]);
   for (const pkg of plan.packages) {
@@ -156,6 +211,8 @@ export async function manifestChanges(
       continue;
     }
     const version = pkg.nextVersion ?? pkg.currentVersion;
+    if (version && pkg.ecosystem === 'cargo')
+      cargoVersions.set(pkg.name, version);
     if (version)
       add(
         join(pkg.path, pkg.ecosystem === 'npm' ? 'package.json' : 'Cargo.toml'),
@@ -169,19 +226,34 @@ export async function manifestChanges(
   }
   for (const change of plan.stagingDependencies ?? [])
     add(change.manifestPath, { field: change.field, value: change.to });
-  return Promise.all(
-    [...edits]
-      .sort(([a], [b]) => a.localeCompare(b))
-      .map(async ([path, changes]) => {
-        const before = await readReleaseFile(root, path);
-        if (before === null)
-          throw new SemanticReleaseError(
-            `Release manifest is missing: ${path}.`,
-            'EWORKSPACEMANIFEST',
-          );
-        return { path, before, after: editManifest(path, before, changes) };
-      }),
+  const changes: ManifestChange[] = await Promise.all(
+    [...edits].map(async ([path, changes]) => {
+      const before = await readReleaseFile(root, path);
+      if (before === null)
+        throw new SemanticReleaseError(
+          `Release manifest is missing: ${path}.`,
+          'EWORKSPACEMANIFEST',
+        );
+      return { path, before, after: editManifest(path, before, changes) };
+    }),
   );
+  const lock = await cargoLockChange(root, plan.head, cargoVersions);
+  if (lock) changes.push(lock);
+  return changes.sort((a, b) => a.path.localeCompare(b.path));
+}
+
+// A tracked Cargo.lock follows the member versions so `--locked` builds work
+// at the prepared commit.
+async function cargoLockChange(
+  root: string,
+  head: string,
+  versions: Map<string, string>,
+): Promise<ManifestChange | undefined> {
+  if (!versions.size) return undefined;
+  const before = await readGitFile({ cwd: root }, head, 'Cargo.lock');
+  if (before === null) return undefined;
+  const after = editCargoLock(before, versions);
+  return after === before ? undefined : { path: 'Cargo.lock', before, after };
 }
 
 export async function applyManifests(

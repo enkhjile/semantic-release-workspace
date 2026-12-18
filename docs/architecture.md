@@ -53,8 +53,9 @@ that needs to edit a symlinked manifest fails with `EWORKSPACEDIRTY`.
 [Attribution](../src/attribution.ts) assigns commits by changed paths, not scopes.
 The deepest package owns a path; ecosystems sharing that directory both own it.
 Renames include both paths, merges use the first parent, and configured shared
-paths can affect every package. Each package retains its own unreleased history,
-even when another package completes a batch in the meantime.
+paths affect every package whose manifest exists at that commit. Each package
+retains its own unreleased history, even when another package completes a batch
+in the meantime.
 
 [Planning](../src/planning.ts) selects eligible completed ancestor versions and
 released package tags before falling back to declared manifest versions. A tag
@@ -99,7 +100,8 @@ rebuild, including when only one file reached the registry.
 
 [Manifest editing](../src/manifests.ts) and [release IO](../src/release-io.ts)
 construct a detached prepared commit containing released versions, required local
-reference edits and an optional root changelog. Explicit dependency requirements
+reference edits, member versions in a tracked root `Cargo.lock` and an optional
+root changelog. Explicit dependency requirements
 remain unchanged. Package tags point there while the source branch
 stays at its original commit. This preserves development history while making
 the released manifest state available through Git.
