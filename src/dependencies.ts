@@ -77,8 +77,7 @@ function npmEdges(
       const local = parseNpmSpec(spec, name);
       if (!local && !validRange(spec)) continue; // Explicit registry aliases, URLs and git references are external.
       const protocol: Edge['protocol'] = local?.protocol ?? 'semver';
-      const alias =
-        protocol === 'workspace' && !local?.path && local?.alias !== undefined;
+      const alias = protocol === 'workspace' && local?.alias !== undefined;
       const path = local?.path ? resolve(pkg.directory, local.ref) : undefined;
       const target = npmTarget(inventory, path, local?.targetName ?? name);
       if (!target) {

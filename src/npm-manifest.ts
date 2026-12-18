@@ -16,11 +16,11 @@ export interface NpmLocalSpec {
   ref: string;
   // `file:`, `link:` and relative `workspace:` specs name a directory.
   path: boolean;
-  // The `<name>@<range>` split of ref. It matches paths containing `@` too.
+  // The `<name>@<range>` split of a non-path ref; a path never names an alias.
   alias: { name: string; range: string } | undefined;
-  // The package a non-path spec selects.
+  // The package the spec selects by name.
   targetName: string;
-  // The alias range of a non-path spec, else ref.
+  // The alias range, else ref.
   range: string;
 }
 
@@ -36,18 +36,18 @@ export function parseNpmSpec(
       : undefined;
   if (!protocol) return undefined;
   const ref = spec.slice(spec.indexOf(':') + 1);
-  const match = /^(@[^/]+\/[^@]+|[^@]+)@(.+)$/.exec(ref);
+  const path = protocol === 'local' || ref.startsWith('.');
+  const match = path ? null : /^(@[^/]+\/[^@]+|[^@]+)@(.+)$/.exec(ref);
   const alias = match
     ? { name: match[1] ?? name, range: match[2] ?? '*' }
     : undefined;
-  const path = protocol === 'local' || ref.startsWith('.');
   return {
     protocol,
     ref,
     path,
     alias,
-    targetName: !path && alias ? alias.name : name,
-    range: !path && alias ? alias.range : ref,
+    targetName: alias?.name ?? name,
+    range: alias?.range ?? ref,
   };
 }
 
