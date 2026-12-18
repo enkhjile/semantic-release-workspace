@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { createCargoIdentity } from '../src/cargo-identity.js';
 import { cleanupFixtures } from './fixtures/cleanup.js';
-import { registry } from './fixtures/registry.js';
+import { fakeJwt, registry } from './fixtures/registry.js';
 import { fixture } from './fixtures/repository.js';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -213,7 +213,7 @@ test('Cargo exchange rejects same-origin redirects before sending identity again
   ).toBe(false);
 });
 const jwt = (aud?: string | string[]) =>
-  `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${Buffer.from(JSON.stringify({ aud, iss: 'https://gitlab.com', jti: 'gitlab-single-use' })).toString('base64url')}.fixture-signature`;
+  fakeJwt({ aud, iss: 'https://gitlab.com', jti: 'gitlab-single-use' });
 test('automatic Cargo OIDC rejects a crates.io identity before sending it to an alternate API', async () => {
   const { repo, service } = await setup();
   const result = repo.run({

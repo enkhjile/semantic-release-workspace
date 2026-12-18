@@ -1,10 +1,16 @@
 import { lstat } from 'node:fs/promises';
-import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve } from 'node:path';
 import SemanticReleaseError from '@semantic-release/error';
 import glob from 'fast-glob';
 import { parse } from 'smol-toml';
 import { pythonSemver } from './python-versions.js';
-import { canonicalDirectory, record, text } from './workspace-files.js';
+import {
+  canonicalDirectory,
+  directoryPatterns,
+  record,
+  text,
+  workspacePath,
+} from './workspace-files.js';
 import type {
   WorkspaceInventory,
   WorkspacePackage,
@@ -29,23 +35,6 @@ async function manifest(root: string, directory: string) {
 function uv(data: Record<string, unknown>): Record<string, unknown> {
   return record(data.tool) && record(data.tool.uv) ? data.tool.uv : {};
 }
-function patterns(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string'))
-    return pythonError(
-      `${label} must be an array of directory patterns.`,
-      'EWORKSPACECONFIG',
-    );
-  return value.map((pattern: string) => {
-    if (
-      !pattern ||
-      /^(?:!|\/|[a-z]:)/i.test(pattern) ||
-      pattern.includes('\\') ||
-      pattern.split('/').includes('..')
-    )
-      pythonError(`Unsafe uv workspace pattern: ${pattern}`, 'EWORKSPACEPATH');
-    return pattern.replace(/^\.\//, '').replace(/\/$/, '') || '.';
-  });
-}
 export async function discoverPythonWorkspaces(
   root: string,
 ): Promise<WorkspaceInventory | undefined> {
@@ -66,12 +55,16 @@ export async function discoverPythonWorkspaces(
       'EWORKSPACECONFIG',
     );
   const members = workspace
-    ? patterns(workspace.members ?? [], 'tool.uv.workspace.members')
+    ? directoryPatterns(
+        workspace.members ?? [],
+        'tool.uv.workspace.members',
+        'uv',
+      )
     : [];
   const exclude =
     workspace?.exclude === undefined
       ? []
-      : patterns(workspace.exclude, 'tool.uv.workspace.exclude');
+      : directoryPatterns(workspace.exclude, 'tool.uv.workspace.exclude', 'uv');
   const options = {
     cwd: root,
     onlyDirectories: false,
@@ -115,7 +108,7 @@ export async function discoverPythonWorkspaces(
   }
   const packages: WorkspacePackage[] = [];
   for (const directory of directories) {
-    const path = relative(root, directory).split(sep).join('/') || '.';
+    const path = workspacePath(root, directory);
     const member = directory === root ? data : await manifest(root, directory);
     if (!member && basename(directory).startsWith('.')) continue;
     if (!member)

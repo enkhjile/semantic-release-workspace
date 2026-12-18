@@ -1,4 +1,5 @@
 import type { VerifyConditionsContext } from 'semantic-release';
+import { safeFetch } from './http.js';
 import {
   ciProvider,
   identityForAudience,
@@ -67,14 +68,12 @@ export function createCargoIdentity(
             ? identityForAudience(env.CRATES_IO_ID_TOKEN ?? '', audience)
             : await identityToken(env, audience);
         const created = Date.now();
-        const response = await fetch(
+        const response = await safeFetch(
           `${api}/api/v1/trusted_publishing/tokens`,
           {
             method: 'POST',
             headers: { ...headers, 'content-type': 'application/json' },
             body: JSON.stringify({ jwt }),
-            redirect: 'error',
-            signal: AbortSignal.timeout(30_000),
           },
         );
         const data: unknown = await response.json();
@@ -99,13 +98,11 @@ export function createCargoIdentity(
       let failed = false;
       for (const [api, { token }] of credentials) {
         try {
-          const response = await fetch(
+          const response = await safeFetch(
             `${api}/api/v1/trusted_publishing/tokens`,
             {
               method: 'DELETE',
               headers: { ...headers, authorization: `Bearer ${token}` },
-              redirect: 'error',
-              signal: AbortSignal.timeout(30_000),
             },
           );
           if (!response.ok) throw new Error();

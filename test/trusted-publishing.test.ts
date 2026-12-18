@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanupFixtures } from './fixtures/cleanup.js';
-import { registry } from './fixtures/registry.js';
+import { fakeJwt, registry } from './fixtures/registry.js';
 import { fixture } from './fixtures/repository.js';
 import { sigstore } from './fixtures/sigstore.js';
 
@@ -319,8 +319,7 @@ test('same-origin identity-exchange redirects are rejected before forwarding the
       .requests.some((call: { path: string }) => call.path === '/capture'),
   ).toBe(false);
 });
-const jwt = (claims: Record<string, unknown>) =>
-  `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture-signature`;
+const jwt = fakeJwt;
 test('automatic npm OIDC rejects a public-registry identity before sending it to an override', async () => {
   const { repo, service } = await setup();
   const selected = await registry();

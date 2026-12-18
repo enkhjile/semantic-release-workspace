@@ -5,7 +5,7 @@ import { afterEach, expect, test } from 'vitest';
 import { archiveFile } from '../src/archive.js';
 import { cleanupFixtures } from './fixtures/cleanup.js';
 import { registry } from './fixtures/registry.js';
-import { fixture } from './fixtures/repository.js';
+import { fixture, planFrom } from './fixtures/repository.js';
 
 afterEach(cleanupFixtures);
 
@@ -112,11 +112,7 @@ test.each(['npm', 'cargo'] as const)(
     expect(unseeded.ok, unseeded.logs).toBe(true);
     if (!unseeded.result)
       throw new Error('Expected historical commits to be selected');
-    const plan = JSON.parse(
-      unseeded.result.nextRelease.notes.match(
-        /```json\n([\s\S]*?)\n```/,
-      )?.[1] ?? '{}',
-    );
+    const plan = planFrom(unseeded);
     expect(plan.packages).toEqual(
       expect.arrayContaining([
         expect.objectContaining({

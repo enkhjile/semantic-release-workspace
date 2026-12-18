@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'vitest';
 import { archiveFile } from '../src/archive.js';
 import { cleanupFixtures } from './fixtures/cleanup.js';
 import { registry } from './fixtures/registry.js';
-import { fixture } from './fixtures/repository.js';
+import { fixture, planFrom } from './fixtures/repository.js';
 
 afterEach(cleanupFixtures);
 
@@ -76,10 +76,7 @@ test.each(
     const expected = `npm:@fixture/library@${changed ? '1.1.0' : '1.0.0'}`;
     if (changed) {
       if (!preview.result) throw new Error('Expected a release plan');
-      const block = preview.result.nextRelease.notes.match(
-        /```json\n([\s\S]*?)\n```/,
-      );
-      const plan = JSON.parse(block?.[1] ?? '{}');
+      const plan = planFrom(preview);
       const app = plan.packages.find(
         (entry: { id: string }) => entry.id === 'npm:alias-app',
       );

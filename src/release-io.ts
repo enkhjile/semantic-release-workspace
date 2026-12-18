@@ -1,6 +1,5 @@
 import { isUtf8 } from 'node:buffer';
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,17 +7,29 @@ import { promisify } from 'node:util';
 import SemanticReleaseError from '@semantic-release/error';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { releaseRoute } from './branches.js';
+import { digest, integrity } from './hashes.js';
 import { type GitContext, git } from './journal.js';
 import type { ManifestChange } from './manifests.js';
+import type { ReleasePlan } from './plan-types.js';
 
 const execute = promisify(execFile);
-export const digest = (bytes: Buffer | string, algorithm = 'sha256') =>
-  createHash(algorithm).update(bytes).digest('hex');
 export function releaseError(
   message: string,
   code = 'EWORKSPACEPUBLISH',
 ): never {
   throw new SemanticReleaseError(message, code);
+}
+export async function withTempDir<T>(
+  prefix: string,
+  fn: (directory: string) => Promise<T>,
+  parent = tmpdir(),
+): Promise<T> {
+  const directory = await mkdtemp(join(parent, prefix));
+  try {
+    return await fn(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
 }
 export async function command(
   context: GitContext,
@@ -44,10 +55,10 @@ export async function command(
 }
 export const refFor = (head: string, id?: string, scope?: string) =>
   `refs/semantic-release-workspace/${id ? `artifacts/${scope ? `${scope}/` : ''}${head}/${digest(id)}` : `prepared/${scope ? `${scope}/` : ''}${head}`}`;
-export const releaseScope = (context: VerifyConditionsContext) => {
-  const route = releaseRoute(context);
-  return route ? digest(JSON.stringify(route)) : undefined;
-};
+export const scopeFor = (route: ReleasePlan['release']) =>
+  route ? digest(JSON.stringify(route)) : undefined;
+export const releaseScope = (context: VerifyConditionsContext) =>
+  scopeFor(releaseRoute(context));
 export async function fetchRef(
   context: VerifyConditionsContext,
   ref: string,
@@ -73,7 +84,7 @@ export async function fetchRef(
   );
   return git(context, 'rev-parse', ref);
 }
-export async function pushRef(
+async function pushRef(
   context: VerifyConditionsContext,
   ref: string,
   commit: string,
@@ -126,12 +137,11 @@ export async function preparedCommit(
   head: string,
   changes: ManifestChange[],
 ): Promise<string> {
-  const directory = await mkdtemp(join(tmpdir(), 'workspace-index-'));
-  const staged = {
-    ...context,
-    env: { ...context.env, GIT_INDEX_FILE: join(directory, 'index') },
-  };
-  try {
+  return withTempDir('workspace-index-', async (directory) => {
+    const staged = {
+      ...context,
+      env: { ...context.env, GIT_INDEX_FILE: join(directory, 'index') },
+    };
     await git(staged, 'read-tree', head);
     for (const change of changes) {
       const blob = (
@@ -183,9 +193,7 @@ export async function preparedCommit(
       commit,
     );
     return commit;
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }
 export interface Artifact {
   ref: string;
@@ -235,7 +243,7 @@ export async function retainArtifact(
     ref,
     commit,
     sha256: digest(bytes),
-    integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
+    integrity: integrity(bytes),
   };
 }
 export async function readArtifact(
@@ -253,8 +261,7 @@ export async function readArtifact(
   ]);
   if (
     digest(bytes) !== artifact.sha256 ||
-    `sha512-${createHash('sha512').update(bytes).digest('base64')}` !==
-      artifact.integrity
+    integrity(bytes) !== artifact.integrity
   )
     releaseError('Retained artifact checksum mismatch.', 'EWORKSPACEARTIFACT');
   const metadata: unknown = JSON.parse(

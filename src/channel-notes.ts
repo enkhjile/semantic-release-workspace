@@ -1,5 +1,5 @@
 import type { VerifyConditionsContext } from 'semantic-release';
-import { executeGit, git } from './journal.js';
+import { git, writeNote } from './journal.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
@@ -89,12 +89,7 @@ export async function recordChannels(
   const combined = [...union].sort((left, right) =>
     (left ?? '').localeCompare(right ?? ''),
   );
-  await executeGit(
-    context,
-    ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', head],
-    JSON.stringify({ channels: combined }),
-  );
-  await git(context, 'push', '--', repository, `${ref}:${ref}`);
+  await writeNote(context, ref, head, { channels: combined });
 }
 
 // Core reads the first `refs/notes/semantic-release*` note on a tagged commit.

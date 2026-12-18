@@ -40,6 +40,12 @@ export function visibility(
 ): 'tag-only' | 'private' | null {
   return pkg.tagOnly ? 'tag-only' : pkg.private ? 'private' : null;
 }
+// Package tags are `<ecosystem>/<name>@<version>`.
+export const tagPrefix = (ecosystem: string, name: string) =>
+  `${ecosystem}/${name}@`;
+export function tagName(id: string, version: string): string {
+  return `${id.replace(':', '/')}@${version}`;
+}
 export interface ReleasePlan {
   release?: {
     branch: string;
@@ -61,7 +67,7 @@ export interface ChangelogChange {
   before: string | null;
   after: string;
 }
-export interface PackageNotes {
+interface PackageNotes {
   id: string;
   version: string;
   channel: string | null;

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import type { PlanningState } from '../src/plan-types.js';
 import { cleanupFixtures } from './fixtures/cleanup.js';
-import { fixture } from './fixtures/repository.js';
+import { fixture, planBlock, planFrom } from './fixtures/repository.js';
 
 afterEach(cleanupFixtures);
 function setup() {
@@ -46,11 +46,11 @@ function plan(
   const result = f.run({ dryRun: true, pluginConfig }, directory);
   expect(result.ok, result.logs).toBe(true);
   if (!result.result) throw new Error('Expected a release preview');
-  const block = result.result.nextRelease.notes.match(
-    /```json\n([\s\S]*?)\n```/,
-  );
-  expect(block, result.result.nextRelease.notes).not.toBeNull();
-  return JSON.parse(block?.[1] ?? '{}');
+  expect(
+    result.result.nextRelease.notes,
+    result.result.nextRelease.notes,
+  ).toMatch(planBlock);
+  return planFrom(result);
 }
 
 describe('package planning with real semantic-release', {

@@ -5,8 +5,10 @@ import { parse } from 'smol-toml';
 import {
   assertInside,
   canonicalDirectory,
+  directoryPatterns,
   record,
   text,
+  workspacePath,
 } from './workspace-files.js';
 import type {
   WorkspaceInventory,
@@ -38,32 +40,6 @@ async function manifest(
   } catch {
     cargoError(`Invalid Cargo manifest: ${path}`);
   }
-}
-
-function paths(value: unknown, label: string): string[] {
-  if (
-    !Array.isArray(value) ||
-    !value.every((item) => typeof item === 'string')
-  ) {
-    cargoError(
-      `${label} must be an array of directory patterns.`,
-      'EWORKSPACECONFIG',
-    );
-  }
-  return value.map((path: string) => {
-    if (
-      !path ||
-      path.startsWith('!') ||
-      path.includes('\\') ||
-      path.split('/').includes('..')
-    ) {
-      cargoError(`Unsafe Cargo workspace pattern: ${path}`, 'EWORKSPACEPATH');
-    }
-    // Also catches absolute paths across platforms before any glob expansion.
-    if (/^(?:\/|[a-z]:)/i.test(path))
-      cargoError(`Unsafe Cargo workspace pattern: ${path}`, 'EWORKSPACEPATH');
-    return path.replace(/^\.\//, '').replace(/\/$/, '') || '.';
-  });
 }
 
 function publishPolicy(
@@ -160,10 +136,16 @@ export async function discoverCargoWorkspaces(
   const workspace = record(rootManifest.workspace)
     ? rootManifest.workspace
     : {};
-  const members = paths(workspace.members ?? [], 'workspace.members');
-  const excluded = paths(workspace.exclude ?? [], 'workspace.exclude').map(
-    (path) => resolve(root, path),
+  const members = directoryPatterns(
+    workspace.members ?? [],
+    'workspace.members',
+    'Cargo',
   );
+  const excluded = directoryPatterns(
+    workspace.exclude ?? [],
+    'workspace.exclude',
+    'Cargo',
+  ).map((path) => resolve(root, path));
   const ignored = new Set(['.git', 'node_modules', '.yarn', '.pnpm', 'target']);
   const options: glob.Options = {
     cwd: root,
@@ -248,7 +230,7 @@ export async function discoverCargoWorkspaces(
       ecosystem: 'cargo',
       name: pkg.name,
       directory: canonical,
-      path: relative(root, canonical).split(sep).join('/') || '.',
+      path: workspacePath(root, canonical),
       manifestPath: join(canonical, 'Cargo.toml'),
       private:
         publish === false || (Array.isArray(publish) && publish.length === 0),

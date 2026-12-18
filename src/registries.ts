@@ -1,24 +1,19 @@
-import {
-  access,
-  cp,
-  mkdtemp,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { access, cp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { parse, stringify } from 'smol-toml';
 import { archiveFile } from './archive.js';
+import { packageId } from './attribution.js';
 import { npmChannel, releaseRoute } from './branches.js';
 import { cargoPolicy, cargoUserAgent } from './cargo-identity.js';
+import { safeFetch } from './http.js';
 import { git } from './journal.js';
 import { type Edit, editManifest } from './manifests.js';
 import { serviceURL } from './npm-identity.js';
 import { createProvenance } from './npm-provenance.js';
 import {
+  distTag,
   npmPolicy,
   npmProbe,
   npmUpload,
@@ -33,13 +28,14 @@ import {
   uploadPython,
   validatePython,
 } from './python-publication.js';
-import { command, releaseError } from './release-io.js';
+import { command, releaseError, withTempDir } from './release-io.js';
 import { record } from './workspace-files.js';
 import type {
   WorkspaceInventory,
   WorkspacePackage,
 } from './workspace-types.js';
 
+const cratesIoIndex = 'https://index.crates.io/';
 function url(value: unknown): string {
   if (typeof value !== 'string')
     return releaseError(
@@ -316,14 +312,14 @@ export async function destination(
       `CARGO_REGISTRIES_${name.toUpperCase().replaceAll('-', '_')}_INDEX`
     ] ??
     (record(entry) ? entry.index : undefined) ??
-    (name === 'crates-io' ? 'sparse+https://index.crates.io/' : undefined);
+    (name === 'crates-io' ? `sparse+${cratesIoIndex}` : undefined);
   if (typeof index !== 'string' || !index.startsWith('sparse+'))
     return releaseError(
       'Cargo publishing requires a named HTTP sparse registry. Configure its index in .cargo/config.toml or CARGO_REGISTRIES_<NAME>_INDEX.',
       'EWORKSPACECONFIG',
     );
   const resolvedIndex = `${url(index.slice(7))}/`;
-  if (name === 'crates-io' && resolvedIndex !== 'https://index.crates.io/')
+  if (name === 'crates-io' && resolvedIndex !== cratesIoIndex)
     cargoPackageConfig(configuration, `sparse+${resolvedIndex}`);
   return {
     ecosystem: 'cargo',
@@ -361,11 +357,9 @@ async function request(
   try {
     const headers = new Headers(init.headers);
     headers.set('user-agent', cargoUserAgent);
-    const result = await fetch(target, {
+    const result = await safeFetch(target, {
       ...init,
       headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
     });
     if (result.status !== 404 && !result.ok)
       return releaseError(`Registry request failed (HTTP ${result.status}).`);
@@ -376,7 +370,7 @@ async function request(
     );
   }
 }
-export const cargoIndexPath = (name: string) => {
+const cargoIndexPath = (name: string) => {
   const lower = name.toLowerCase();
   if (lower.length < 3) return `${lower.length}/${lower}`;
   if (lower.length === 3) return `3/${lower[0]}/${lower}`;
@@ -450,7 +444,7 @@ function npmArtifactManifest(
   const value = JSON.parse(source) as Record<string, unknown>;
   const edits: Edit[] = [
     { field: ['publishConfig', 'registry'], value: dest.registry },
-    { field: ['publishConfig', 'tag'], value: dest.tag ?? 'latest' },
+    { field: ['publishConfig', 'tag'], value: distTag(dest) },
     { field: ['publishConfig', 'access'], value: dest.access ?? null },
   ];
   for (const section of [
@@ -477,9 +471,8 @@ function npmArtifactManifest(
             ? candidate.directory === path
             : candidate.name === (alias?.[1] ?? name)),
       );
-      const planned = plan.packages.find(
-        (entry) => entry.id === `npm:${target?.name}`,
-      );
+      const planned =
+        target && plan.packages.find((entry) => entry.id === packageId(target));
       const version = planned?.nextVersion ?? planned?.currentVersion;
       if (
         !target ||
@@ -567,7 +560,7 @@ async function stageCargoDependencies(
       target.ecosystem !== 'cargo' ||
       target.registry !== 'crates-io' ||
       target.index === undefined ||
-      target.index === 'https://index.crates.io/'
+      target.index === cratesIoIndex
     )
       return;
     if (
@@ -635,7 +628,7 @@ async function stageCargoDependencies(
       );
       if (!target) continue;
       const planned = plan.packages.find(
-        (entry) => entry.id === `cargo:${target.name}`,
+        (entry) => entry.id === packageId(target),
       );
       const version = planned?.nextVersion ?? planned?.currentVersion;
       if (typeof dep.version !== 'string' && version) dep.version = version;
@@ -643,7 +636,7 @@ async function stageCargoDependencies(
       routeStagedCratesIo(targetDestination);
       if (
         targetDestination.registry === 'crates-io' &&
-        targetDestination.index === 'https://index.crates.io/'
+        targetDestination.index === cratesIoIndex
       )
         delete dep.registry;
       else dep.registry = targetDestination.registry;
@@ -680,9 +673,8 @@ export async function pack(
   prepared: string,
 ): Promise<{ bytes: Buffer; metadata: unknown }> {
   if (pkg.ecosystem === 'python') {
-    const directory = await mkdtemp(join(tmpdir(), 'workspace-python-build-'));
-    const source = join(directory, 'source');
-    try {
+    return withTempDir('workspace-python-build-', async (directory) => {
+      const source = join(directory, 'source');
       await command(context, 'git', [
         'clone',
         '--shared',
@@ -699,18 +691,13 @@ export async function pack(
         prepared,
       ]);
       return await buildPython(context, pkg, source, directory);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    });
   }
   if (pkg.ecosystem === 'npm') {
     const canonical = await readFile(
       join(inventory.root, pkg.path, 'package.json'),
       'utf8',
     );
-    const directory = await mkdtemp(join(tmpdir(), 'workspace-pack-'));
-    const source = join(directory, 'source');
-    const file = join(source, pkg.path, 'package.json');
     const packedManifest = npmArtifactManifest(
       pkg,
       canonical,
@@ -718,7 +705,9 @@ export async function pack(
       inventory,
       dest,
     );
-    try {
+    return withTempDir('workspace-pack-', async (directory) => {
+      const source = join(directory, 'source');
+      const file = join(source, pkg.path, 'package.json');
       await stageSource(context, inventory.root, source, plan.head, false);
       // Reuse installed build tools without copying node_modules or modifying source manifests.
       for (const path of new Set([
@@ -794,13 +783,10 @@ export async function pack(
           () => npmVisibility(context, dest, pkg.name),
         ),
       };
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    });
   }
-  const directory = await mkdtemp(join(tmpdir(), 'workspace-cargo-'));
-  const source = join(directory, 'source');
-  try {
+  return withTempDir('workspace-cargo-', async (directory) => {
+    const source = join(directory, 'source');
     await stageSource(context, inventory.root, source, plan.head, true);
     const stagedCratesIoIndex = await stageCargoDependencies(
       context,
@@ -834,7 +820,7 @@ export async function pack(
     const customCratesIo =
       dest.registry === 'crates-io' &&
       typeof dest.index === 'string' &&
-      dest.index !== 'https://index.crates.io/';
+      dest.index !== cratesIoIndex;
     if (
       customCratesIo &&
       stagedCratesIoIndex !== undefined &&
@@ -937,9 +923,7 @@ export async function pack(
       ),
       metadata: meta,
     };
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }
 export async function upload(
   context: VerifyConditionsContext,

@@ -142,10 +142,10 @@ export async function analyzeCommits(
 }
 
 export async function verifyRelease(
-  _config: PluginConfig,
+  config: PluginConfig,
   context: VerifyReleaseContext,
 ): Promise<void> {
-  const planning = await createVersionPlan(_config, context);
+  const planning = await createVersionPlan(config, context);
   if (
     context.nextRelease.type !==
     coordinatorType(context, planning.plan.packages)
@@ -155,7 +155,7 @@ export async function verifyRelease(
       'EWORKSPACECONFIG',
     );
   }
-  await preflight(_config, context, planning);
+  await preflight(config, context, planning);
 }
 
 export async function generateNotes(

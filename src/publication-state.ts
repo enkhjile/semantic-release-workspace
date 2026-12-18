@@ -30,7 +30,7 @@ export interface PublicationPackage {
   tagged: boolean;
 }
 // A tag-only package has nothing to upload: tagging the prepared commit releases it.
-export interface TagOnlyPackage {
+interface TagOnlyPackage {
   id: string;
   tagged: boolean;
 }
