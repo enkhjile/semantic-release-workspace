@@ -116,7 +116,8 @@ commit need no migration tag:
 for a package only once its manifest exists. Plugin versions before
 1.3.2 also counted earlier shared changes; with those versions and
 `sharedFiles` set, tag a new member's declared version at the commit that
-added it.
+added it. Releases up to 1.4.0 also counted changes in a new member's
+directory from before its manifest existed; the same tag excludes them.
 
 These tags set both the package's version baseline and the boundary of already
 released commits. They do not upload packages, rewrite old tags, or import

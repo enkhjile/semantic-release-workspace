@@ -8,16 +8,26 @@ export function packageId(pkg: WorkspacePackage): string {
 }
 // Output lines per Git process; missing objects echo their name.
 const checkChunk = 10_000;
+const depth = (pkg: WorkspacePackage) =>
+  pkg.path === '.' ? 0 : pkg.path.split('/').length;
 export async function attributeCommits(
   context: GitContext,
   packages: WorkspacePackage[],
   commits: Commit[],
   sharedFiles: SharedFiles[],
 ) {
-  const changes: { commit: Commit; owners: Set<string> }[] = [];
-  // A shared change counts only for packages whose manifest exists at that
-  // commit, so a member added later does not inherit older shared history.
-  const checks: { object: string; owners: Set<string>; id: string }[] = [];
+  // A change counts for a package only if its manifest exists at that commit,
+  // so a member added later inherits neither older shared history nor older
+  // changes in its directory: until then a path belongs to the nearest
+  // enclosing package that exists.
+  const changes: {
+    commit: Commit;
+    shared: Set<string>;
+    // Each path's packages, deepest first, deduplicated per commit.
+    candidates: WorkspacePackage[][];
+    present: Set<string>;
+  }[] = [];
+  const checks: { object: string; present: Set<string>; id: string }[] = [];
   for (const commit of commits) {
     // No rename detection yields both source deletions and destination additions.
     // Select merge diff behavior explicitly; -m also compares other parents.
@@ -34,35 +44,34 @@ export async function attributeCommits(
       commit.hash,
       '--',
     );
-    const owners = new Set<string>();
     const shared = new Set<string>();
+    const candidates = new Map<string, WorkspacePackage[]>();
     for (const path of output.split('\0').filter(Boolean)) {
       // Once every package shares the commit, no glob can add another.
       if (shared.size < packages.length)
         for (const entry of sharedFiles)
           if (entry.patterns.some((pattern) => matchesGlob(path, pattern)))
             for (const id of entry.packages) shared.add(id);
-      const candidates = packages.filter(
-        (pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`),
-      );
-      const depth = Math.max(
-        -1,
-        ...candidates.map((pkg) =>
-          pkg.path === '.' ? 0 : pkg.path.split('/').length,
-        ),
-      );
-      for (const pkg of candidates) {
-        if ((pkg.path === '.' ? 0 : pkg.path.split('/').length) === depth)
-          owners.add(packageId(pkg));
-      }
+      const enclosing = packages
+        .filter((pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`))
+        .sort((a, b) => depth(b) - depth(a));
+      if (enclosing.length)
+        candidates.set(enclosing.map(packageId).join('\0'), enclosing);
     }
+    const involved = new Set([...candidates.values()].flat());
+    const present = new Set<string>();
     for (const pkg of packages) {
       const id = packageId(pkg);
-      if (!shared.has(id) || owners.has(id)) continue;
+      if (!shared.has(id) && !involved.has(pkg)) continue;
       const manifest = posix.join(pkg.path, basename(pkg.manifestPath));
-      checks.push({ object: `${commit.hash}:${manifest}`, owners, id });
+      checks.push({ object: `${commit.hash}:${manifest}`, present, id });
     }
-    changes.push({ commit, owners });
+    changes.push({
+      commit,
+      shared,
+      candidates: [...candidates.values()],
+      present,
+    });
   }
   for (let start = 0; start < checks.length; start += checkChunk) {
     const chunk = checks.slice(start, start + checkChunk);
@@ -73,13 +82,23 @@ export async function attributeCommits(
         chunk.map(({ object }) => `${object}\n`).join(''),
       )
     ).split('\n');
-    for (const [index, { owners, id }] of chunk.entries())
-      if (types[index] === 'blob') owners.add(id);
+    for (const [index, { present, id }] of chunk.entries())
+      if (types[index] === 'blob') present.add(id);
   }
   const attributed = new Map(
     packages.map((pkg) => [packageId(pkg), [] as Commit[]]),
   );
-  for (const { commit, owners } of changes)
+  for (const { commit, shared, candidates, present } of changes) {
+    const owners = new Set([...shared].filter((id) => present.has(id)));
+    for (const enclosing of candidates) {
+      const existing = enclosing.filter((pkg) => present.has(packageId(pkg)));
+      const nearest = existing[0];
+      // Packages at the same path share it.
+      for (const pkg of existing)
+        if (nearest && depth(pkg) === depth(nearest))
+          owners.add(packageId(pkg));
+    }
     for (const id of owners) attributed.get(id)?.push(commit);
+  }
   return attributed;
 }

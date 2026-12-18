@@ -157,7 +157,10 @@ to seed package baselines before the first release.
 
 Commit scopes do not choose packages: changed paths do. Renames include old and
 new paths; deletions and initial commits count, and merge changes use the first
-parent. Unowned root files and empty commits do not release packages.
+parent. Unowned root files and empty commits do not release packages. A change
+counts for a package only once its manifest exists: earlier changes in its
+directory, such as a reused directory's history, belong to the nearest enclosing
+package that existed then.
 `[skip release]` and `[release skip]` skip the whole commit.
 
 Use repository-relative `sharedFiles` globs to attribute shared changes to every
