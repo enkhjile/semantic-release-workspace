@@ -1,5 +1,5 @@
 import type { VerifyConditionsContext } from 'semantic-release';
-import { gte, inc, prerelease, validRange } from 'semver';
+import { gte, inc, major, minor, patch, prerelease, validRange } from 'semver';
 import type { Journal } from './journal.js';
 import type { PackagePlan, ReleasePlan, ReleaseType } from './plan-types.js';
 import { comparableVersion, pythonVersion } from './python-versions.js';
@@ -45,14 +45,29 @@ export function nextPackageVersion(
   ecosystem = 'npm',
 ): string {
   if (current !== null) current = comparableVersion(`${ecosystem}:`, current);
+  const preid =
+    branchType(context) === 'prerelease'
+      ? String(context.branch.prerelease)
+      : undefined;
+  // Like semantic-release for a prerelease from another channel, a SemVer
+  // version outside this branch's prerelease series (such as a declared
+  // 0.0.0-development placeholder) is bumped from its release version.
+  // Python stages are ordered, so a later stage stays a baseline to exceed.
+  const series = current ? prerelease(current) : null;
+  if (
+    ecosystem !== 'python' &&
+    current &&
+    series &&
+    String(series[0]) !== preid
+  )
+    current = `${major(current)}.${minor(current)}.${patch(current)}`;
   const next = current ? inc(current, type) : '1.0.0';
   if (!next)
     return releaseError(
       'Cannot increment package version.',
       'EWORKSPACEVERSION',
     );
-  if (branchType(context) !== 'prerelease') return next;
-  const preid = String(context.branch.prerelease);
+  if (preid === undefined) return next;
   const result =
     current && prerelease(current) && next === current.split('-')[0]
       ? (inc(current, 'prerelease', preid) ??

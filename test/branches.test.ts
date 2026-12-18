@@ -902,3 +902,39 @@ test('a lost coordinator channel note fails before release side effects', async 
     expect(service.state().uploads).toEqual(uploads);
   }
 });
+
+test('a declared prerelease placeholder is bumped from its release version on every branch', () => {
+  const repo = fixture();
+  writeFileSync(
+    join(repo.cwd, 'package.json'),
+    JSON.stringify({ private: true, workspaces: ['packages/*'] }),
+  );
+  mkdirSync(join(repo.cwd, 'packages/app'), { recursive: true });
+  writeFileSync(
+    join(repo.cwd, 'packages/app/package.json'),
+    JSON.stringify({
+      name: 'app',
+      version: '0.0.0-development',
+      private: true,
+    }),
+  );
+  writeFileSync(join(repo.cwd, 'packages/app/index.js'), 'export {};');
+  repo.git(repo.cwd, 'add', '.');
+  repo.commit('feat: add app');
+  const planned = (result: ReturnType<typeof repo.run>) => {
+    expect(result.ok, result.logs).toBe(true);
+    const notes = result.result ? result.result.nextRelease.notes : '';
+    const plan = JSON.parse(
+      /```json\n([\s\S]*?)\n```/.exec(notes)?.[1] ?? '{}',
+    );
+    return plan.packages?.[0]?.nextVersion;
+  };
+  expect(planned(repo.run({ branches, dryRun: true }))).toBe('0.1.0');
+  checkout(repo, 'beta');
+  expect(planned(repo.run({ branches, dryRun: true }))).toBe('0.1.0-beta.1');
+  expect(planned(repo.run({ branches }))).toBe('0.1.0-beta.1');
+  writeFileSync(join(repo.cwd, 'packages/app/index.js'), 'export const a = 1;');
+  repo.git(repo.cwd, 'add', '.');
+  repo.commit('fix: adjust app');
+  expect(planned(repo.run({ branches }))).toBe('0.1.0-beta.2');
+});

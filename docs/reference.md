@@ -186,6 +186,14 @@ completed ancestor history or a newer `npm/<name>@<version>`,
 `cargo/<name>@<version>` or `python/<normalized-name>@<version>` tag released
 from this branch's history, then its declared version. For npm/Cargo, a package with no version starts at `1.0.0` on
 its first release (`1.0.0-<preid>.1` on a prerelease branch); invalid versions fail.
+A prerelease baseline outside the branch's own prerelease series, such as a
+declared `0.0.0-development` placeholder, counts as its release version
+(`0.0.0`) and is bumped by the commit type: a `feat:` gives `0.1.0`, or
+`0.1.0-<preid>.1` on a prerelease branch. This follows semantic-release's rule
+for a last release from another channel; only versions in the branch's own
+series continue its prerelease counter. Python stages are ordered instead: a
+declared `1.2.0b1` on an `alpha` branch fails with `EWORKSPACEVERSION` rather
+than planning an older stage.
 Each package retains its own unreleased commits across other packages' batches.
 Inherited Cargo versions are planned independently and written into prepared
 member manifests.
