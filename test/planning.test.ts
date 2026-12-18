@@ -105,6 +105,41 @@ describe('package planning with real semantic-release', {
     ]);
   });
 
+  test('shared changes from before a package existed do not release it', () => {
+    const f = setup();
+    f.npm('a');
+    f.change('chore: setup');
+    f.file('shared.config', 'first');
+    const early = f.change('fix: shared tooling');
+    f.npm('late', '0.0.0', { private: true });
+    const created = f.change('test(late): add late package');
+    const config = { sharedFiles: ['shared.config'] };
+    expect(plan(f, config).packages).toMatchObject([
+      { id: 'npm:a', nextVersion: '1.0.1' },
+      { id: 'npm:late', nextVersion: null, commits: [{ hash: created }] },
+    ]);
+    f.file('shared.config', 'second');
+    const later = f.change('fix: later shared tooling');
+    expect(plan(f, config).packages).toMatchObject([
+      {
+        id: 'npm:a',
+        nextVersion: '1.0.1',
+        commits: [{ hash: later }, { hash: early }, {}],
+      },
+      {
+        id: 'npm:late',
+        nextVersion: '0.0.1',
+        commits: [{ hash: later }, { hash: created }],
+      },
+    ]);
+    f.file('packages/late/index.js', 'feature');
+    f.change('feat(late): add behavior');
+    expect(plan(f, config).packages[1]).toMatchObject({
+      id: 'npm:late',
+      nextVersion: '0.1.0',
+    });
+  });
+
   test('renames attribute both the removed and added paths', () => {
     const f = setup();
     f.npm('a');
