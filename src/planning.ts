@@ -29,6 +29,7 @@ import {
   type PackageVersion,
   type ReleasePlan,
   receivesTag,
+  tagPrefix,
   visibility,
 } from './plan-types.js';
 import { comparableVersion, validPackageVersion } from './python-versions.js';
@@ -112,6 +113,7 @@ export async function createVersionPlan(
     version: string | null;
     covered: Set<string>;
   }[] = [];
+  const coveredByHead = new Map<string, Set<string>>();
   for (const pkg of inventory.packages) {
     const id = packageId(pkg);
     const declared = declaredVersion(pkg, workspace);
@@ -119,7 +121,7 @@ export async function createVersionPlan(
     let version = previous?.version ?? declared;
     let taggedVersion = previous?.version;
     let tagHead = previous?.head;
-    const prefix = `${pkg.ecosystem}/${pkg.name}@`;
+    const prefix = tagPrefix(pkg.ecosystem, pkg.name);
     for (const [tag, source] of tags) {
       if (!tag.startsWith(prefix)) continue;
       const candidate = tag.slice(prefix.length);
@@ -143,9 +145,12 @@ export async function createVersionPlan(
       version = taggedVersion;
       versions.set(id, { id, version, head: tagHead });
     }
+    // Packages released together share a tag head and its history.
     const covered = tagHead
-      ? new Set((await git(context, 'rev-list', tagHead)).split('\n'))
+      ? (coveredByHead.get(tagHead) ??
+        new Set((await git(context, 'rev-list', tagHead)).split('\n')))
       : new Set<string>();
+    if (tagHead) coveredByHead.set(tagHead, covered);
     baselines.push({ pkg, version, covered });
   }
   const history = baselines.length
@@ -200,7 +205,7 @@ export async function createVersionPlan(
       : undefined;
   for (const pkg of packages) {
     if (!pkg.nextVersion || !receivesTag(pkg)) continue;
-    const prefix = `${pkg.ecosystem}/${pkg.name}@`;
+    const prefix = tagPrefix(pkg.ecosystem, pkg.name);
     const expectedTag = `${prefix}${pkg.nextVersion}`;
     let tags = allTags.has(expectedTag) ? [expectedTag] : [];
     if (pkg.ecosystem === 'python') {
@@ -244,6 +249,7 @@ export async function createVersionPlan(
     );
   return {
     current,
+    inventory,
     ...(current.journal?.status === 'pending' &&
     current.journal.planning?.releaseNotes
       ? { releaseNotes: current.journal.planning.releaseNotes }

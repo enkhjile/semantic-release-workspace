@@ -72,14 +72,27 @@ test('NUL-delimited file names retain whitespace and both co-located ecosystems 
 test('initial root commits and shared glob overrides retain their owners', async () => {
   const f = repo();
   f.file('Cargo.toml', '[package]\nname="root-crate"');
+  f.git(f.cwd, 'add', '.');
+  // A parentless commit whose tree already has the root manifest.
+  const message = 'chore: initialize root crate';
+  const initial = {
+    hash: f.git(
+      f.cwd,
+      'commit-tree',
+      f.git(f.cwd, 'write-tree'),
+      '-m',
+      message,
+    ),
+    message,
+  };
   const inventory = await discoverWorkspaces(f.cwd);
   const root = await attributeCommits(
     { cwd: f.cwd, env: process.env },
     inventory.packages,
-    [{ hash: f.anchor, message: 'chore: initialize fixture' }],
+    [initial],
     [],
   );
-  expect(root.get('cargo:root-crate')?.[0]?.hash).toBe(f.anchor);
+  expect(root.get('cargo:root-crate')).toEqual([initial]);
   f.change('chore: add root crate');
   f.file('package.json', '{"name":"root","workspaces":["packages/*"]}');
   const shared = f.change('fix: shared root');
@@ -90,6 +103,27 @@ test('initial root commits and shared glob overrides retain their owners', async
     sharedFileEntries(inventory, ['package.json']),
   );
   expect([...all.values()].every((commits) => commits.length === 1)).toBe(true);
+});
+
+test('changes in a directory before its manifest existed belong to the enclosing package', async () => {
+  const f = repo();
+  f.file('Cargo.toml', '[package]\nname="root-crate"');
+  f.change('chore: add root crate');
+  f.file('packages/c/index.js', 'draft');
+  const before = f.change('feat: draft code in packages/c');
+  f.file('packages/c/package.json', JSON.stringify({ name: 'c' }));
+  const created = f.change('fix(c): add c');
+  f.file('packages/c/index.js', 'final');
+  const after = f.change('fix(c): finish c');
+  const inventory = await discoverWorkspaces(f.cwd);
+  const owners = await attributeCommits(
+    { cwd: f.cwd, env: process.env },
+    inventory.packages,
+    [after, created, before],
+    [],
+  );
+  expect(owners.get('npm:c')).toEqual([after, created]);
+  expect(owners.get('cargo:root-crate')).toEqual([before]);
 });
 
 test('shared changes skip packages whose manifest does not exist at that commit', async () => {

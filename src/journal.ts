@@ -1,10 +1,10 @@
 import { execFile } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 import SemanticReleaseError from '@semantic-release/error';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { valid } from 'semver';
 import { branchType } from './branches.js';
+import { digest } from './hashes.js';
 import type { PlanningState } from './plan-types.js';
 import { oid, validPlanning } from './plan-validation.js';
 import { type Execution, validExecution } from './publication-state.js';
@@ -23,12 +23,14 @@ export interface Journal {
   execution?: Execution;
 }
 
+export const branchRef = (prefix: string, branchName: string) =>
+  `refs/notes/${prefix}/${digest(branchName)}`;
 export function journalRef(context: VerifyConditionsContext): string {
   return branchType(context) === 'release' &&
     'main' in context.branch &&
     context.branch.main
     ? primaryRef
-    : `refs/notes/workspace-release-branches/${createHash('sha256').update(context.branch.name).digest('hex')}`;
+    : branchRef('workspace-release-branches', context.branch.name);
 }
 export interface Snapshot {
   history: Journal[];
@@ -508,26 +510,28 @@ export async function writeJournal(
   }
   const ref = journalRef(context);
   if (status === 'complete') {
-    const historyRef = `refs/notes/workspace-release-history/${createHash('sha256').update(context.branch.name).digest('hex')}`;
-    await executeGit(
+    await writeNote(
       context,
-      ['notes', `--ref=${historyRef}`, 'add', '-f', '-F', '-', current.head],
-      JSON.stringify(journal),
-    );
-    await git(
-      context,
-      'push',
-      '--',
-      context.options.repositoryUrl ?? '',
-      `${historyRef}:${historyRef}`,
+      branchRef('workspace-release-history', context.branch.name),
+      current.head,
+      journal,
     );
   }
+  // Normal push rejects a conflicting journal update. CI must serialize releases.
+  await writeNote(context, ref, current.anchor, journal);
+}
+
+export async function writeNote(
+  context: VerifyConditionsContext,
+  ref: string,
+  object: string,
+  value: unknown,
+): Promise<void> {
   await executeGit(
     context,
-    ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', current.anchor],
-    JSON.stringify(journal),
+    ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', object],
+    JSON.stringify(value),
   );
-  // Normal push rejects a conflicting journal update. CI must serialize releases.
   await git(
     context,
     'push',

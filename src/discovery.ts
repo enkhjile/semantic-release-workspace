@@ -5,7 +5,7 @@ import { packageId } from './attribution.js';
 import { discoverCargoWorkspaces } from './cargo-discovery.js';
 import { discoverJavaScriptWorkspaces } from './javascript-discovery.js';
 import { discoverPythonWorkspaces } from './python-discovery.js';
-import { record } from './workspace-files.js';
+import { record, safePattern } from './workspace-files.js';
 import type { SharedFiles, WorkspaceInventory } from './workspace-types.js';
 
 export async function discoverWorkspaces(
@@ -33,7 +33,7 @@ export async function discoverWorkspaces(
   );
   const names = new Map<string, string>();
   for (const pkg of packages) {
-    const key = `${pkg.ecosystem}:${pkg.name}`;
+    const key = packageId(pkg);
     const previous = names.get(key);
     if (previous !== undefined)
       throw new SemanticReleaseError(
@@ -94,11 +94,7 @@ export function tagOnlyIds(
   return new Set(ids);
 }
 const globPattern = (item: unknown): item is string =>
-  typeof item === 'string' &&
-  item.length > 0 &&
-  !/^(?:!|\/|[a-z]:)/i.test(item) &&
-  !item.includes('\\') &&
-  !item.split('/').includes('..');
+  typeof item === 'string' && safePattern(item);
 export function sharedFileEntries(
   inventory: WorkspaceInventory,
   value: unknown,

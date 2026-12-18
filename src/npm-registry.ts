@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -9,24 +8,40 @@ import npmPublish from 'libnpmpublish';
 import npmFetch from 'npm-registry-fetch';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { archiveFile } from './archive.js';
-import { hasIdentity, publishingOptions } from './npm-identity.js';
+import { digest, integrity } from './hashes.js';
+import {
+  hasIdentity,
+  publishingOptions,
+  trustedPublishing,
+} from './npm-identity.js';
 import { provenanceBundle, sigstorePolicy } from './npm-provenance.js';
 import type { PackagePlan } from './plan-types.js';
 import type { Destination } from './publication-state.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
-export async function npmConfiguration(context: VerifyConditionsContext) {
+export const distTag = (dest: Destination) => dest.tag ?? 'latest';
+// Loaded npm configuration per environment object and working directory,
+// kept for the process.
+const npmConfigurations = new WeakMap<object, Map<string, Config>>();
+async function npmConfiguration(context: VerifyConditionsContext) {
+  const env = context.env ?? process.env;
+  const cwd = context.cwd ?? process.cwd();
+  const loaded = npmConfigurations.get(env) ?? new Map<string, Config>();
+  npmConfigurations.set(env, loaded);
+  const cached = loaded.get(cwd);
+  if (cached) return cached;
   const config = new Config({
     ...npmDefinitions,
     npmPath: dirname(
       fileURLToPath(import.meta.resolve('@npmcli/config/package.json')),
     ),
     argv: [],
-    cwd: context.cwd ?? process.cwd(),
-    env: context.env ?? process.env,
+    cwd,
+    env,
   });
   await config.load();
+  loaded.set(cwd, config);
   return config;
 }
 
@@ -51,7 +66,7 @@ async function options(
       ...flat,
       registry: dest.registry,
       ...(scope ? { [`${scope}:registry`]: dest.registry } : {}),
-      defaultTag: dest.tag ?? 'latest',
+      defaultTag: distTag(dest),
       access: dest.access ?? null,
       fetchRetries: 0,
       retry: { retries: 0 },
@@ -225,8 +240,8 @@ export async function npmUpload(
     const tarballName = `${name}-${version}.tgz`;
     const serialized = JSON.stringify(bundle);
     const dist = {
-      integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
-      shasum: createHash('sha1').update(bytes).digest('hex'),
+      integrity: integrity(bytes),
+      shasum: digest(bytes, 'sha1'),
       tarball: `${dest.registry}/${name}/-/${tarballName}`,
     };
     await npmFetch(`${dest.registry}/${encodeURIComponent(name)}`, {
@@ -238,7 +253,7 @@ export async function npmUpload(
         name,
         description: manifest.description,
         access: dest.access ?? null,
-        'dist-tags': { [dest.tag ?? 'latest']: version },
+        'dist-tags': { [distTag(dest)]: version },
         versions: {
           [version]: {
             ...manifest,
@@ -275,12 +290,13 @@ export async function npmPolicy(
   publish: Record<string, unknown>,
   previous?: Destination,
 ): Promise<Pick<Destination, 'npmAuth' | 'provenance' | 'sigstore'>> {
-  const auth = options.trustedPublishing ?? 'auto';
-  if (![true, false, 'auto'].includes(auth as boolean | string))
-    return releaseError(
-      'npm.trustedPublishing must be true, false or auto.',
-      'EWORKSPACECONFIG',
-    );
+  const oidc = trustedPublishing(
+    context,
+    'npm',
+    options,
+    previous,
+    hasIdentity,
+  );
   const config = await npmConfiguration(context);
   const provenance =
     options.provenance ??
@@ -291,12 +307,6 @@ export async function npmPolicy(
       'npm.provenance must be true, false or auto.',
       'EWORKSPACECONFIG',
     );
-  const oidc =
-    auth === true ||
-    (auth === 'auto' &&
-      (previous
-        ? previous.npmAuth === 'oidc'
-        : hasIdentity(context.env ?? process.env)));
   const sigstore = await sigstorePolicy(context, options.sigstore);
   return {
     ...(sigstore ? { sigstore } : {}),
@@ -324,7 +334,7 @@ export async function npmSetChannel(
         Object.values(data).some((value) => typeof value !== 'string')
       )
         throw new Error();
-      return data[dest.tag ?? 'latest'];
+      return data[distTag(dest)];
     } catch {
       return releaseError(
         'Cannot verify npm distribution channel. Check registry access and redirects.',
@@ -334,7 +344,7 @@ export async function npmSetChannel(
   if ((await read()) === version) return;
   let failure: unknown;
   try {
-    await npmFetch(`${endpoint}/${encodeURIComponent(dest.tag ?? 'latest')}`, {
+    await npmFetch(`${endpoint}/${encodeURIComponent(distTag(dest))}`, {
       ...(await publishingOptions(context, dest, name, opts)),
       method: 'PUT',
       body: JSON.stringify(version),

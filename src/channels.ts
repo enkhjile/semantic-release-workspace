@@ -3,29 +3,24 @@ import type {
   VerifyConditionsContext,
 } from 'semantic-release';
 import { gt, prerelease } from 'semver';
+import { packageId } from './attribution.js';
 import { assertPendingBranches, npmChannel } from './branches.js';
 import { discoverWorkspaces } from './discovery.js';
 import {
-  executeGit,
+  branchRef,
   git,
   historyAnchor,
   type Journal,
   snapshot,
+  writeNote,
 } from './journal.js';
-import { verifyProvenance } from './npm-provenance.js';
 import { npmSetChannel } from './npm-registry.js';
 import type { PackageVersion } from './plan-types.js';
 import { oid } from './plan-validation.js';
-import { publishing } from './publication.js';
+import { expectedProof, publishing, verifyRetained } from './publication.js';
 import { comparableVersion, validPackageVersion } from './python-versions.js';
-import { destination, probe, validateArtifact } from './registries.js';
-import {
-  digest,
-  fetchRef,
-  readArtifact,
-  refFor,
-  releaseError,
-} from './release-io.js';
+import { destination, probe } from './registries.js';
+import { fetchRef, refFor, releaseError, scopeFor } from './release-io.js';
 import { notesForPromotion } from './release-notes.js';
 import { record } from './workspace-files.js';
 
@@ -63,21 +58,13 @@ function validVersions(value: unknown): value is PackageVersion[] {
   );
 }
 const promotionRef = (context: VerifyConditionsContext) =>
-  `refs/notes/workspace-release-channels/${digest(context.branch.name)}`;
+  branchRef('workspace-release-channels', context.branch.name);
 async function save(context: VerifyConditionsContext, promotion: Promotion) {
-  const ref = promotionRef(context);
-  const anchor = await historyAnchor(context);
-  await executeGit(
+  await writeNote(
     context,
-    ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', anchor],
-    JSON.stringify(promotion),
-  );
-  await git(
-    context,
-    'push',
-    '--',
-    context.options.repositoryUrl ?? '',
-    `${ref}:${ref}`,
+    promotionRef(context),
+    await historyAnchor(context),
+    promotion,
   );
 }
 export async function promotionSource(context: GenerateNotesContext) {
@@ -253,8 +240,7 @@ async function applyPromotion(
         'Promotion artifact history is incomplete.',
         'EWORKSPACEARTIFACT',
       );
-    const route = origin.planning?.plan.release;
-    const scope = route ? digest(JSON.stringify(route)) : undefined;
+    const scope = scopeFor(origin.planning?.plan.release);
     if (
       publication.artifact.ref !== refFor(origin.head, version.id, scope) ||
       (await fetchRef(context, refFor(origin.head, undefined, scope))) !==
@@ -264,57 +250,46 @@ async function applyPromotion(
         'Promotion artifact does not belong to its original release.',
         'EWORKSPACEARTIFACT',
       );
-    const artifact = await readArtifact(context, publication.artifact);
-    if (
-      (await git(context, 'rev-parse', `${publication.artifact.commit}^`)) !==
-      origin.execution.prepared
-    )
-      releaseError(
-        'Promotion artifact does not belong to its original release.',
-        'EWORKSPACEARTIFACT',
-      );
-    const discovered = inventory.packages.find(
-      (entry) => `${entry.ecosystem}:${entry.name}` === version.id,
-    );
-    if (!discovered)
-      releaseError(
-        'Promoted package is missing from the workspace.',
-        'EWORKSPACEPLAN',
-      );
-    const resolved = await destination(
-      context,
-      config,
-      discovered,
-      publication.destination,
-    );
     const dest = publication.destination;
-    if (
-      resolved.registry !== dest.registry ||
-      resolved.index !== dest.index ||
-      resolved.access !== dest.access ||
-      resolved.npmAuth !== dest.npmAuth ||
-      resolved.pythonAuth !== dest.pythonAuth ||
-      resolved.cargoAuth !== dest.cargoAuth
-    )
-      releaseError(
-        'Promotion registry or authentication policy changed.',
-        'EWORKSPACEPLAN',
-      );
-    await validateArtifact(dest, pkg, artifact.bytes, artifact.metadata);
-    if (dest.ecosystem === 'npm')
-      await verifyProvenance(
-        context,
-        dest,
+    const artifact = await verifyRetained(
+      context,
+      {
+        artifact: publication.artifact,
+        prepared: origin.execution.prepared,
+        destination: dest,
         pkg,
-        artifact.bytes,
-        artifact.metadata,
-        origin.head,
-      );
-    const expected =
-      dest.ecosystem === 'npm'
-        ? publication.artifact.integrity
-        : publication.artifact.sha256;
-    if ((await probe(context, dest, pkg, artifact.metadata)) !== expected)
+        head: origin.head,
+      },
+      'Promotion artifact does not belong to its original release.',
+      // The current configuration must still resolve the frozen destination.
+      async () => {
+        const discovered = inventory.packages.find(
+          (entry) => packageId(entry) === version.id,
+        );
+        if (!discovered)
+          releaseError(
+            'Promoted package is missing from the workspace.',
+            'EWORKSPACEPLAN',
+          );
+        const resolved = await destination(context, config, discovered, dest);
+        if (
+          resolved.registry !== dest.registry ||
+          resolved.index !== dest.index ||
+          resolved.access !== dest.access ||
+          resolved.npmAuth !== dest.npmAuth ||
+          resolved.pythonAuth !== dest.pythonAuth ||
+          resolved.cargoAuth !== dest.cargoAuth
+        )
+          releaseError(
+            'Promotion registry or authentication policy changed.',
+            'EWORKSPACEPLAN',
+          );
+      },
+    );
+    if (
+      (await probe(context, dest, pkg, artifact.metadata)) !==
+      expectedProof(dest, publication.artifact)
+    )
       releaseError(
         'Promoted registry version differs from its retained artifact.',
         'EWORKSPACECONFLICT',

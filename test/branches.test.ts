@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanupFixtures } from './fixtures/cleanup.js';
 import { registry } from './fixtures/registry.js';
-import { fixture } from './fixtures/repository.js';
+import { checkout, fixture, planFrom } from './fixtures/repository.js';
 import { sigstore } from './fixtures/sigstore.js';
 
 vi.setConfig({ testTimeout: 120_000 });
@@ -44,10 +44,6 @@ function change(
   );
   repo.git(repo.cwd, 'add', '.');
   repo.commit(message);
-}
-function checkout(repo: ReturnType<typeof workspace>, name: string) {
-  repo.git(repo.cwd, 'checkout', '-b', name);
-  repo.git(repo.cwd, 'push', '-u', 'origin', name);
 }
 function upgradeCargo(
   repo: ReturnType<typeof workspace>,
@@ -923,11 +919,7 @@ test('a declared prerelease placeholder is bumped from its release version on ev
   repo.commit('feat: add app');
   const planned = (result: ReturnType<typeof repo.run>) => {
     expect(result.ok, result.logs).toBe(true);
-    const notes = result.result ? result.result.nextRelease.notes : '';
-    const plan = JSON.parse(
-      /```json\n([\s\S]*?)\n```/.exec(notes)?.[1] ?? '{}',
-    );
-    return plan.packages?.[0]?.nextVersion;
+    return planFrom(result).packages?.[0]?.nextVersion;
   };
   expect(planned(repo.run({ branches, dryRun: true }))).toBe('0.1.0');
   checkout(repo, 'beta');

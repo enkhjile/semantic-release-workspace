@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +26,28 @@ interface Outcome {
   codes?: string[];
   message?: string;
   logs: string;
+}
+
+// The release plan JSON embedded in a dry-run's notes, or {} without one.
+export const planBlock = /```json\n([\s\S]*?)\n```/;
+export function planFrom(outcome: Pick<Outcome, 'result'>) {
+  const notes = outcome.result ? outcome.result.nextRelease.notes : '';
+  return JSON.parse(planBlock.exec(notes)?.[1] ?? '{}');
+}
+
+export const write = (root: string, files: Record<string, string>) => {
+  for (const [file, contents] of Object.entries(files)) {
+    mkdirSync(join(root, file, '..'), { recursive: true });
+    writeFileSync(join(root, file), contents);
+  }
+};
+
+export function checkout(
+  repo: Pick<ReturnType<typeof fixture>, 'cwd' | 'git'>,
+  branch: string,
+) {
+  repo.git(repo.cwd, 'checkout', '-b', branch);
+  repo.git(repo.cwd, 'push', '-u', 'origin', branch);
 }
 
 export function fixture(defaultPluginConfig: Record<string, unknown> = {}) {

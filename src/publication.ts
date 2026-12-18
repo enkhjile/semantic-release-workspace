@@ -1,8 +1,8 @@
 import type { VerifyConditionsContext } from 'semantic-release';
 import { parse } from 'smol-toml';
+import { packageId } from './attribution.js';
 import { createCargoIdentity, hasCargoIdentity } from './cargo-identity.js';
 import { cargoPublicationDependencies } from './dependencies.js';
-import { discoverWorkspaces } from './discovery.js';
 import { git, gitOutput, snapshot, writeJournal } from './journal.js';
 import {
   applyManifests,
@@ -16,12 +16,13 @@ import {
   validateProvenanceContext,
   verifyProvenance,
 } from './npm-provenance.js';
-import type { PackagePlan, PlanningState } from './plan-types.js';
+import { type PackagePlan, type PlanningState, tagName } from './plan-types.js';
 import type {
   Destination,
   Execution,
   PublicationPackage,
 } from './publication-state.js';
+import { hasPythonIdentity } from './python-identity.js';
 import {
   completeCargoDestination,
   destination,
@@ -31,6 +32,7 @@ import {
   validateArtifact,
 } from './registries.js';
 import {
+  type Artifact,
   command,
   fetchRef,
   preparedCommit,
@@ -43,9 +45,12 @@ import {
 } from './release-io.js';
 import { notesForRelease } from './release-notes.js';
 import { record } from './workspace-files.js';
+import type { WorkspaceInventory } from './workspace-types.js';
 
 type Planning = PlanningState & {
   current: Awaited<ReturnType<typeof snapshot>>;
+  // The workspace the plan was made from, in this lifecycle step.
+  inventory: WorkspaceInventory;
 };
 export function publishing(config: Record<string, unknown>): boolean {
   if (config.publish !== undefined && typeof config.publish !== 'boolean')
@@ -71,8 +76,53 @@ export function npmVisibilityTimeout(config: Record<string, unknown>): number {
     );
   return timeout;
 }
-function tagName(id: string, version: string): string {
-  return `${id.replace(':', '/')}@${version}`;
+// check-ref-format depends only on the name, so each tag is checked once per
+// process.
+const checkedTags = new Set<string>();
+// check-ref-format rejects control characters, space and ~^:?*[\, which
+// include every wildmatch character, so a valid tag is a literal pattern for
+// ls-remote and tag --list.
+const safeTag = (tag: string) =>
+  [...tag].every(
+    (char) => char > ' ' && char !== '\u007f' && !'~^:?*[\\'.includes(char),
+  );
+
+// Lists the remote object and local `<type> <object>` of each tag with one
+// ls-remote and one tag --list.
+async function listTags(context: VerifyConditionsContext, names: string[]) {
+  const patterns = names.map((tag) => `refs/tags/${tag}`);
+  const remote = new Map<string, string>();
+  const advertised = await git(
+    context,
+    'ls-remote',
+    '--refs',
+    '--',
+    context.options.repositoryUrl ?? '',
+    ...patterns,
+  );
+  for (const line of advertised.split('\n').filter(Boolean)) {
+    const [object = '', ref = ''] = line.split('\t');
+    // ls-remote matches a pattern against the end of the ref name; the first
+    // matching line decides, as it did with one pattern.
+    for (const [index, pattern] of patterns.entries()) {
+      const tag = names[index] as string;
+      if (!remote.has(tag) && (ref === pattern || ref.endsWith(`/${pattern}`)))
+        remote.set(tag, object);
+    }
+  }
+  const local = new Map<string, string>();
+  const listed = await git(
+    context,
+    'tag',
+    '--list',
+    '--format=%(objecttype) %(objectname) %(refname:strip=2)',
+    ...names,
+  );
+  for (const line of listed.split('\n').filter(Boolean)) {
+    const [type = '', object = '', tag = ''] = line.split(' ');
+    local.set(tag, `${type} ${object}`);
+  }
+  return { remote, local };
 }
 async function tags(
   context: VerifyConditionsContext,
@@ -88,38 +138,52 @@ async function tags(
       entry,
       ready: create === 'all',
     })),
-  ];
-  for (const { entry, ready } of entries) {
-    const pkg = planning.plan.packages.find((pkg) => pkg.id === entry.id);
+  ].map(({ entry, ready }) => ({
+    entry,
+    ready,
+    pkg: planning.plan.packages.find((pkg) => pkg.id === entry.id),
+  }));
+  const names = [
+    ...new Set(
+      entries.flatMap(({ pkg }) =>
+        pkg?.nextVersion ? [tagName(pkg.id, pkg.nextVersion)] : [],
+      ),
+    ),
+  ].filter(safeTag);
+  // Listed where the first tag was looked up before.
+  let listed: Awaited<ReturnType<typeof listTags>> | undefined;
+  for (const { entry, ready, pkg } of entries) {
     if (!pkg?.nextVersion)
       return releaseError(
         'Publication state does not match its plan.',
         'EWORKSPACEJOURNAL',
       );
     const tag = tagName(pkg.id, pkg.nextVersion);
-    await git(context, 'check-ref-format', `refs/tags/${tag}`);
-    const remote = await git(
-      context,
-      'ls-remote',
-      '--refs',
-      '--',
-      context.options.repositoryUrl ?? '',
-      `refs/tags/${tag}`,
-    );
-    const local = await git(context, 'tag', '--list', tag);
+    if (!checkedTags.has(tag)) {
+      await git(context, 'check-ref-format', `refs/tags/${tag}`);
+      checkedTags.add(tag);
+    }
+    listed ??= await listTags(context, names);
+    const remote = listed.remote.get(tag);
+    const local = listed.local.get(tag);
     if (
-      (remote && remote.split(/\s/)[0] !== state.prepared) ||
-      (local &&
-        (await git(context, 'rev-parse', `refs/tags/${tag}^{commit}`)) !==
+      (remote !== undefined && remote !== state.prepared) ||
+      (local !== undefined &&
+        (local.startsWith('commit ')
+          ? local.slice(7)
+          : await git(context, 'rev-parse', `refs/tags/${tag}^{commit}`)) !==
           state.prepared)
     )
       return releaseError(
         `Package tag already points elsewhere: ${tag}.`,
         'EWORKSPACETAG',
       );
-    if (!remote && entry.tagged) entry.tagged = false;
+    if (remote === undefined && entry.tagged) entry.tagged = false;
     if (create !== 'none' && ready && !entry.tagged) {
-      if (!local) await git(context, 'tag', tag, state.prepared);
+      if (local === undefined) {
+        await git(context, 'tag', tag, state.prepared);
+        listed.local.set(tag, `commit ${state.prepared}`);
+      }
       await git(
         context,
         'push',
@@ -127,6 +191,7 @@ async function tags(
         context.options.repositoryUrl ?? '',
         `refs/tags/${tag}:refs/tags/${tag}`,
       );
+      listed.remote.set(tag, state.prepared);
       entry.tagged = true;
     }
   }
@@ -136,16 +201,22 @@ export async function preflight(
   context: VerifyConditionsContext,
   planning: Planning,
 ): Promise<PublicationPackage[]> {
+  return (await checkPublication(config, context, planning)).entries;
+}
+// Also returns the manifest changes it validated, unless publishing is off.
+async function checkPublication(
+  config: Record<string, unknown>,
+  context: VerifyConditionsContext,
+  planning: Planning,
+): Promise<{ entries: PublicationPackage[]; changes?: ManifestChange[] }> {
+  const pending = pendingExecution(planning);
   if (!publishing(config)) {
-    if (
-      planning.current.journal?.status === 'pending' &&
-      planning.current.journal.execution
-    )
+    if (pending)
       return releaseError(
         'Publication is pending; restore publish configuration before retrying.',
         'EWORKSPACEPLAN',
       );
-    return [];
+    return { entries: [] };
   }
   if (
     planning.plan.groups.some(
@@ -158,65 +229,55 @@ export async function preflight(
       'EWORKSPACEDEPENDENCY',
     );
   // Validate every staged manifest in dry-runs too, before preparing release refs.
-  await manifestChanges(context.cwd ?? process.cwd(), planning.plan);
-  const inventory = await discoverWorkspaces(context.cwd ?? process.cwd());
+  const changes = await manifestChanges(
+    context.cwd ?? process.cwd(),
+    planning.plan,
+  );
+  const { inventory } = planning;
   const result: PublicationPackage[] = [];
+  // Packages with a retained artifact need no new identity or provenance.
+  const unretained: PublicationPackage[] = [];
   for (const pkg of planning.plan.packages.filter(
     (entry) => entry.nextVersion && !entry.private,
   )) {
     const source = inventory.packages.find(
-      (entry) => `${entry.ecosystem}:${entry.name}` === pkg.id,
+      (entry) => packageId(entry) === pkg.id,
     );
     if (!source)
       return releaseError('Discovered packages changed.', 'EWORKSPACEPLAN');
-    result.push({
+    const previous = pending?.packages.find((entry) => entry.id === pkg.id);
+    const entry: PublicationPackage = {
       id: pkg.id,
       destination: await destination(
         context,
         config,
         source,
-        planning.current.journal?.status === 'pending'
-          ? planning.current.journal.execution?.packages.find(
-              (entry) => entry.id === pkg.id,
-            )?.destination
-          : undefined,
+        previous?.destination,
       ),
       intent: false,
       published: false,
       tagged: false,
-    });
+    };
+    result.push(entry);
+    if (!previous?.artifact) unretained.push(entry);
   }
-  for (const entry of result) {
-    const retained =
-      planning.current.journal?.status === 'pending' &&
-      planning.current.journal.execution?.packages.find(
-        (pkg) => pkg.id === entry.id,
-      )?.artifact;
-    if (retained) continue;
-    if (entry.destination.pythonAuth === 'oidc' && !context.options.dryRun) {
-      const env = context.env ?? process.env;
-      if (
-        env.GITHUB_ACTIONS !== 'true' ||
-        !env.ACTIONS_ID_TOKEN_REQUEST_URL ||
-        !env.ACTIONS_ID_TOKEN_REQUEST_TOKEN
-      )
-        return releaseError(
-          'Python trusted publishing requires GitHub Actions id-token permissions.',
-          'EWORKSPACEOIDC',
-        );
-    }
+  const env = context.env ?? process.env;
+  for (const entry of unretained) {
     if (
-      entry.destination.npmAuth === 'oidc' &&
-      !hasIdentity(context.env ?? process.env)
+      entry.destination.pythonAuth === 'oidc' &&
+      !context.options.dryRun &&
+      !hasPythonIdentity(env)
     )
+      return releaseError(
+        'Python trusted publishing requires GitHub Actions id-token permissions.',
+        'EWORKSPACEOIDC',
+      );
+    if (entry.destination.npmAuth === 'oidc' && !hasIdentity(env))
       return releaseError(
         'npm trusted publishing requires a supported CI identity and id-token permissions.',
         'EWORKSPACEOIDC',
       );
-    if (
-      entry.destination.cargoAuth === 'oidc' &&
-      !hasCargoIdentity(context.env ?? process.env)
-    )
+    if (entry.destination.cargoAuth === 'oidc' && !hasCargoIdentity(env))
       return releaseError(
         'Cargo trusted publishing requires GitHub Actions identity permissions or a GitLab CRATES_IO_ID_TOKEN.',
         'EWORKSPACEOIDC',
@@ -224,16 +285,47 @@ export async function preflight(
     if (entry.destination.ecosystem === 'npm')
       validateProvenanceContext(context, entry.destination, planning.plan.head);
   }
-  return result;
+  return { entries: result, changes };
 }
 type RetainedArtifact = Awaited<ReturnType<typeof readArtifact>>;
+
+// Reads a retained artifact, checks it was retained on top of `prepared` and
+// validates its bytes and npm provenance. `beforeValidation` runs between.
+export async function verifyRetained(
+  context: VerifyConditionsContext,
+  retained: {
+    artifact: Artifact;
+    prepared: string;
+    destination: Destination;
+    pkg: PackagePlan;
+    head: string;
+  },
+  parentError: string,
+  beforeValidation?: () => Promise<void>,
+): Promise<RetainedArtifact> {
+  const { artifact, prepared, destination, pkg, head } = retained;
+  const contents = await readArtifact(context, artifact);
+  if ((await git(context, 'rev-parse', `${artifact.commit}^`)) !== prepared)
+    return releaseError(parentError, 'EWORKSPACEARTIFACT');
+  await beforeValidation?.();
+  await validateArtifact(destination, pkg, contents.bytes, contents.metadata);
+  if (destination.ecosystem === 'npm')
+    await verifyProvenance(
+      context,
+      destination,
+      pkg,
+      contents.bytes,
+      contents.metadata,
+      head,
+    );
+  return contents;
+}
 
 async function verifiedArtifact(
   context: VerifyConditionsContext,
   planning: Planning,
   execution: Execution,
   entry: PublicationPackage,
-  cached?: RetainedArtifact,
 ): Promise<RetainedArtifact> {
   const pkg = planning.plan.packages.find((pkg) => pkg.id === entry.id);
   if (
@@ -246,31 +338,17 @@ async function verifiedArtifact(
       'Retained artifact belongs to a different release.',
       'EWORKSPACEARTIFACT',
     );
-  const artifact = cached ?? (await readArtifact(context, entry.artifact));
-  if (
-    (await git(context, 'rev-parse', `${entry.artifact.commit}^`)) !==
-    execution.prepared
-  )
-    return releaseError(
-      'Retained artifact parent does not match this release.',
-      'EWORKSPACEARTIFACT',
-    );
-  await validateArtifact(
-    entry.destination,
-    pkg,
-    artifact.bytes,
-    artifact.metadata,
-  );
-  if (entry.destination.ecosystem === 'npm')
-    await verifyProvenance(
-      context,
-      entry.destination,
+  return verifyRetained(
+    context,
+    {
+      artifact: entry.artifact,
+      prepared: execution.prepared,
+      destination: entry.destination,
       pkg,
-      artifact.bytes,
-      artifact.metadata,
-      planning.plan.head,
-    );
-  return artifact;
+      head: planning.plan.head,
+    },
+    'Retained artifact parent does not match this release.',
+  );
 }
 
 async function retainedArtifacts(
@@ -288,13 +366,73 @@ async function retainedArtifacts(
   }
   return retained;
 }
+
+const pendingExecution = (planning: Planning) =>
+  planning.current.journal?.status === 'pending'
+    ? planning.current.journal.execution
+    : undefined;
+
+// npm proves a version by integrity, Cargo and Python by SHA-256.
+export const expectedProof = (dest: Destination, artifact?: Artifact) =>
+  dest.ecosystem === 'npm' ? artifact?.integrity : artifact?.sha256;
+
+const registryConflict = (pkg: PackagePlan) =>
+  releaseError(
+    `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
+    'EWORKSPACECONFLICT',
+  );
+
+// Probes the registry and rejects a version this batch did not upload.
+async function registryVersion(
+  context: VerifyConditionsContext,
+  entry: PublicationPackage,
+  pkg: PackagePlan,
+  metadata: unknown,
+): Promise<string | null> {
+  const found = await probe(
+    context,
+    entry.destination,
+    pkg,
+    // Python probes use retained file metadata only after an upload intent.
+    entry.destination.ecosystem === 'python' && !entry.intent
+      ? undefined
+      : metadata,
+  );
+  if (
+    found !== null &&
+    (!entry.intent ||
+      found !== expectedProof(entry.destination, entry.artifact))
+  )
+    return registryConflict(pkg);
+  return found;
+}
+
+// Probes with exponential backoff until the registry reports a version; null
+// when the timeout or attempt limit runs out first.
+async function pollProbe(
+  probe: () => Promise<string | null>,
+  timeout: number,
+  { attempts = Infinity, maxDelay = Infinity } = {},
+): Promise<string | null> {
+  const deadline = performance.now() + timeout;
+  for (let attempt = 0; ; attempt++) {
+    const found = await probe();
+    if (found !== null) return found;
+    const remaining = deadline - performance.now();
+    if (attempt + 1 >= attempts || remaining <= 0) return null;
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(250 * 2 ** attempt, maxDelay, remaining)),
+    );
+  }
+}
 export async function preparePublication(
   config: Record<string, unknown>,
   context: VerifyConditionsContext,
   planning: Planning,
   batchTag: string,
 ): Promise<void> {
-  const entries = await preflight(config, context, planning);
+  const checked = await checkPublication(config, context, planning);
+  const entries = checked.entries;
   planning.releaseNotes = await notesForRelease(
     config,
     context,
@@ -302,7 +440,8 @@ export async function preparePublication(
     entries,
   );
   const changes = [
-    ...(await manifestChanges(context.cwd ?? process.cwd(), planning.plan)),
+    ...(checked.changes ??
+      (await manifestChanges(context.cwd ?? process.cwd(), planning.plan))),
     ...planning.releaseNotes.changelogs,
   ];
   const prepared = await preparedCommit(context, planning.plan.head, changes);
@@ -320,10 +459,7 @@ export async function preparePublication(
     packages: entries,
     ...(tagOnly.length ? { tagOnly } : {}),
   };
-  const previous =
-    planning.current.journal?.status === 'pending'
-      ? planning.current.journal.execution
-      : undefined;
+  const previous = pendingExecution(planning);
   if (previous) {
     if (
       previous.prepared !== prepared ||
@@ -351,23 +487,12 @@ export async function preparePublication(
         'Publication package is missing from its plan.',
         'EWORKSPACEJOURNAL',
       );
-    const found = await probe(
+    await registryVersion(
       context,
-      entry.destination,
+      entry,
       pkg,
-      entry.destination.ecosystem === 'python' && !entry.intent
-        ? undefined
-        : retained.get(entry.id)?.metadata,
+      retained.get(entry.id)?.metadata,
     );
-    const expected =
-      entry.destination.ecosystem === 'npm'
-        ? entry.artifact?.integrity
-        : entry.artifact?.sha256;
-    if (found !== null && (!entry.intent || found !== expected))
-      return releaseError(
-        `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
-        'EWORKSPACECONFLICT',
-      );
   }
   await writeJournal(
     context,
@@ -384,26 +509,20 @@ async function waitForCargoDependency(
   pkg: PackagePlan,
   checksum: string,
 ): Promise<void> {
-  const deadline = performance.now() + 300_000;
-  let delay = 250;
-  while (true) {
-    const found = await probe(context, destination, pkg);
-    if (found === checksum) return;
-    if (found !== null)
-      return releaseError(
-        'Dependency checksum conflicts with this batch.',
-        'EWORKSPACECONFLICT',
-      );
-    const remaining = deadline - performance.now();
-    if (remaining <= 0)
-      return releaseError(
-        'A published Cargo dependency is not yet visible. Retry this same batch.',
-      );
-    await new Promise((resolve) =>
-      setTimeout(resolve, Math.min(delay, remaining)),
+  const found = await pollProbe(
+    () => probe(context, destination, pkg),
+    300_000,
+    { maxDelay: 10_000 },
+  );
+  if (found === null)
+    return releaseError(
+      'A published Cargo dependency is not yet visible. Retry this same batch.',
     );
-    delay = Math.min(delay * 2, 10_000);
-  }
+  if (found !== checksum)
+    return releaseError(
+      'Dependency checksum conflicts with this batch.',
+      'EWORKSPACECONFLICT',
+    );
 }
 export async function publishPackages(
   config: Record<string, unknown>,
@@ -418,7 +537,7 @@ export async function publishPackages(
       'EWORKSPACEJOURNAL',
     );
   const root = context.cwd ?? process.cwd();
-  const inventory = await discoverWorkspaces(root);
+  const { inventory } = planning;
   const changes = [
     ...(await manifestChanges(root, planning.plan)),
     ...(planning.releaseNotes?.changelogs ?? []),
@@ -517,31 +636,17 @@ export async function publishPackages(
         }
         await persist();
       }
-      const artifact = await verifiedArtifact(
-        context,
-        planning,
-        execution,
-        entry,
-        retained.get(id),
-      );
-      const expected =
-        entry.destination.ecosystem === 'npm'
-          ? entry.artifact.integrity
-          : entry.artifact.sha256;
+      // Artifacts retained before this run were verified above and are unchanged.
+      const artifact =
+        retained.get(id) ??
+        (await verifiedArtifact(context, planning, execution, entry));
       if (!entry.published) {
-        const found = await probe(
+        const found = await registryVersion(
           context,
-          entry.destination,
+          entry,
           pkg,
-          entry.destination.ecosystem === 'python' && !entry.intent
-            ? undefined
-            : artifact.metadata,
+          artifact.metadata,
         );
-        if (found !== null && (!entry.intent || found !== expected))
-          return releaseError(
-            `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
-            'EWORKSPACECONFLICT',
-          );
         if (found === null) {
           entry.intent = true;
           await persist();
@@ -558,30 +663,16 @@ export async function publishPackages(
           } catch (error) {
             if (record(error) && error.code === 'EWORKSPACEOIDC') throw error;
             // A lost response is uncertain: recover only with matching registry proof.
-            const deadline =
-              performance.now() +
-              (entry.destination.ecosystem === 'npm'
+            const confirmed = await pollProbe(
+              () => probe(context, entry.destination, pkg, artifact.metadata),
+              entry.destination.ecosystem === 'npm'
                 ? npmVisibilityTimeout(config)
-                : Infinity);
-            for (let attempt = 0; ; attempt++) {
-              const confirmed = await probe(
-                context,
-                entry.destination,
-                pkg,
-                artifact.metadata,
-              );
-              if (confirmed === expected) break;
-              if (confirmed !== null)
-                return releaseError(
-                  `Registry version conflicts with this batch: ${pkg.id}@${pkg.nextVersion}.`,
-                  'EWORKSPACECONFLICT',
-                );
-              const remaining = deadline - performance.now();
-              if (attempt === 4 || remaining <= 0) throw error;
-              await new Promise((resolve) =>
-                setTimeout(resolve, Math.min(250 * 2 ** attempt, remaining)),
-              );
-            }
+                : Infinity,
+              { attempts: 5 },
+            );
+            if (confirmed === null) throw error;
+            if (confirmed !== expectedProof(entry.destination, entry.artifact))
+              return registryConflict(pkg);
           }
         }
       }

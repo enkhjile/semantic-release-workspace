@@ -51,7 +51,9 @@ in-repository manifest symlink, but publication never replaces it: a release
 that needs to edit a symlinked manifest fails with `EWORKSPACEDIRTY`.
 
 [Attribution](../src/attribution.ts) assigns commits by changed paths, not scopes.
-The deepest package owns a path; ecosystems sharing that directory both own it.
+The deepest package whose manifest exists at that commit owns a path, so a
+directory's history from before its manifest belongs to the enclosing package;
+ecosystems sharing that directory both own it.
 Renames include both paths, merges use the first parent, and configured shared
 paths affect every package whose manifest exists at that commit. Each package
 retains its own unreleased history, even when another package completes a batch

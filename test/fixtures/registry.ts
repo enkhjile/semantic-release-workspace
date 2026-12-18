@@ -5,6 +5,9 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { roots } from './repository.js';
 export const servers: ChildProcess[] = [];
+// An unsigned identity token carrying the given claims.
+export const fakeJwt = (claims: Record<string, unknown>) =>
+  `${Buffer.from('{"alg":"RS256"}').toString('base64url')}.${Buffer.from(JSON.stringify(claims)).toString('base64url')}.fixture-signature`;
 export async function registry(tls = false) {
   const root = mkdtempSync(join(tmpdir(), 'workspace-registry-'));
   roots.push(root);

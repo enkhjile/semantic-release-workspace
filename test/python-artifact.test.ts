@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest';
+import { digest } from '../src/hashes.js';
 import type { PackagePlan } from '../src/plan-types.js';
 import { validatePython } from '../src/python-publication.js';
-import { digest } from '../src/release-io.js';
 
 const pkg: PackagePlan = {
   id: 'python:example',

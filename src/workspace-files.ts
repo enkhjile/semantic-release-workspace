@@ -6,6 +6,37 @@ export function record(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+export const workspacePath = (root: string, directory: string) =>
+  relative(root, directory).split(sep).join('/') || '.';
+
+// A non-empty, repository-relative glob: no negation, absolute path,
+// backslash or parent segment.
+export const safePattern = (pattern: string) =>
+  pattern.length > 0 &&
+  !/^(?:!|\/|[a-z]:)/i.test(pattern) &&
+  !pattern.includes('\\') &&
+  !pattern.split('/').includes('..');
+
+export function directoryPatterns(
+  value: unknown,
+  label: string,
+  tool: string,
+): string[] {
+  if (!Array.isArray(value) || !value.every((item) => typeof item === 'string'))
+    throw new SemanticReleaseError(
+      `${label} must be an array of directory patterns.`,
+      'EWORKSPACECONFIG',
+    );
+  return value.map((pattern: string) => {
+    if (!safePattern(pattern))
+      throw new SemanticReleaseError(
+        `Unsafe ${tool} workspace pattern: ${pattern}`,
+        'EWORKSPACEPATH',
+      );
+    return pattern.replace(/^\.\//, '').replace(/\/$/, '') || '.';
+  });
+}
+
 export function assertInside(root: string, path: string): void {
   const child = relative(root, path);
   if (isAbsolute(child) || child === '..' || child.startsWith(`..${sep}`)) {

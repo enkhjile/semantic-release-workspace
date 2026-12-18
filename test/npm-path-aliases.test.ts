@@ -7,7 +7,7 @@ import { afterEach, expect, test } from 'vitest';
 import { archiveFile } from '../src/archive.js';
 import { cleanupFixtures } from './fixtures/cleanup.js';
 import { registry } from './fixtures/registry.js';
-import { fixture } from './fixtures/repository.js';
+import { fixture, planFrom } from './fixtures/repository.js';
 
 afterEach(cleanupFixtures);
 
@@ -76,10 +76,7 @@ test.each(
     const expected = `npm:@fixture/library@${changed ? '1.1.0' : '1.0.0'}`;
     if (changed) {
       if (!preview.result) throw new Error('Expected a release plan');
-      const block = preview.result.nextRelease.notes.match(
-        /```json\n([\s\S]*?)\n```/,
-      );
-      const plan = JSON.parse(block?.[1] ?? '{}');
+      const plan = planFrom(preview);
       const app = plan.packages.find(
         (entry: { id: string }) => entry.id === 'npm:alias-app',
       );
@@ -152,6 +149,62 @@ test.each(
           ),
       ).toBe(false);
     }
+  },
+  120_000,
+);
+
+test.each(['file:', 'link:', 'workspace:'])(
+  'publishes a %s path containing @ as the target version, not an alias',
+  async (protocol) => {
+    const repo = fixture();
+    const service = await registry();
+    const file = (path: string, value: string) => {
+      mkdirSync(join(repo.cwd, path, '..'), { recursive: true });
+      writeFileSync(join(repo.cwd, path), value);
+    };
+    file(
+      'package.json',
+      JSON.stringify({
+        private: true,
+        workspaces: ['packages/*', 'packages/@fixture/*'],
+      }),
+    );
+    file(
+      'packages/@fixture/library/package.json',
+      JSON.stringify({ name: '@fixture/library', version: '1.0.0' }),
+    );
+    file('packages/@fixture/library/index.js', 'export const value = 1;');
+    file(
+      'packages/app/package.json',
+      JSON.stringify({
+        name: 'path-app',
+        version: '1.0.0',
+        dependencies: {
+          '@fixture/library': `${protocol}../@fixture/library`,
+        },
+      }),
+    );
+    file('packages/app/index.js', 'export const value = 1;');
+    repo.git(repo.cwd, 'add', '.');
+    repo.commit('chore: add packages');
+    file('packages/app/index.js', 'export const value = 2;');
+    repo.git(repo.cwd, 'add', '.');
+    repo.commit('fix: repair application');
+    const result = repo.run({
+      env: service.env,
+      pluginConfig: { publish: true, npm: { registry: service.url } },
+    });
+    expect(result.ok, result.logs).toBe(true);
+    const manifest = JSON.parse(
+      await archiveFile(
+        Buffer.from(
+          service.state().npm['path-app']['1.0.1'].artifact,
+          'base64',
+        ),
+        'package/package.json',
+      ),
+    );
+    expect(manifest.dependencies['@fixture/library']).toBe('1.0.0');
   },
   120_000,
 );

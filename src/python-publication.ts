@@ -1,12 +1,14 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { VerifyConditionsContext } from 'semantic-release';
+import { digest } from './hashes.js';
+import { safeFetch } from './http.js';
 import { serviceURL } from './npm-identity.js';
 import type { PackagePlan } from './plan-types.js';
 import type { Destination } from './publication-state.js';
 import { withPythonToken } from './python-identity.js';
-import { command, digest, releaseError } from './release-io.js';
+import { command, releaseError, withTempDir } from './release-io.js';
 import { record } from './workspace-files.js';
 
 const normalize = (name: string) => name.toLowerCase().replace(/[-_.]+/g, '-');
@@ -192,36 +194,35 @@ export async function validatePython(
   if (meta.name !== pkg.name || meta.version !== pkg.nextVersion)
     return invalid();
   const files = unpack(bytes, meta);
-  const directory = await mkdtemp(join(tmpdir(), 'workspace-py-validate-'));
-  try {
-    for (const f of files) {
-      const path = join(directory, f.filename);
-      await writeFile(path, Buffer.from(f.data, 'base64'));
-      const output = await command(
-        { cwd: directory, env: toolEnvironment(process.env, directory) },
-        'python3',
-        [
-          '-I',
-          '-c',
-          inspect,
-          path,
-          `${normalize(meta.name).replaceAll('-', '_')}-${meta.version}`,
-        ],
-      );
-      const result: unknown = JSON.parse(output.toString());
-      if (
-        !Array.isArray(result) ||
-        typeof result[0] !== 'string' ||
-        normalize(result[0]) !== pkg.name ||
-        result[1] !== meta.version
-      )
-        return invalid();
+  return withTempDir('workspace-py-validate-', async (directory) => {
+    try {
+      for (const f of files) {
+        const path = join(directory, f.filename);
+        await writeFile(path, Buffer.from(f.data, 'base64'));
+        const output = await command(
+          { cwd: directory, env: toolEnvironment(process.env, directory) },
+          'python3',
+          [
+            '-I',
+            '-c',
+            inspect,
+            path,
+            `${normalize(meta.name).replaceAll('-', '_')}-${meta.version}`,
+          ],
+        );
+        const result: unknown = JSON.parse(output.toString());
+        if (
+          !Array.isArray(result) ||
+          typeof result[0] !== 'string' ||
+          normalize(result[0]) !== pkg.name ||
+          result[1] !== meta.version
+        )
+          return invalid();
+      }
+    } catch {
+      return invalid();
     }
-  } catch {
-    return invalid();
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }
 
 export async function buildPython(
@@ -301,15 +302,13 @@ async function missing(
   version: string,
   meta?: Metadata,
 ) {
-  const response = await fetch(
+  const response = await safeFetch(
     new URL(`${encodeURIComponent(name)}/`, dest.index),
     {
       headers: {
         accept: 'application/vnd.pypi.simple.v1+json',
         'cache-control': 'no-cache',
       },
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
     },
   );
   if (response.status === 404) return meta?.files ?? [];
@@ -368,9 +367,8 @@ export async function uploadPython(
   const files = unpack(bytes, meta);
   const absent = await missing(dest, meta.name, meta.version, meta);
   if (!absent.length) return;
-  const directory = await mkdtemp(join(tmpdir(), 'workspace-uv-publish-'));
   const env = context.env ?? process.env;
-  try {
+  await withTempDir('workspace-uv-publish-', async (directory) => {
     const paths: string[] = [];
     for (const file of files) {
       if (!absent.some(({ filename }) => filename === file.filename)) continue;
@@ -398,7 +396,5 @@ export async function uploadPython(
         ],
       );
     });
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }

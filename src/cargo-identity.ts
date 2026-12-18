@@ -1,21 +1,21 @@
 import type { VerifyConditionsContext } from 'semantic-release';
+import { safeFetch } from './http.js';
 import {
   ciProvider,
+  githubIdentity,
   identityForAudience,
   identityToken,
   serviceURL,
+  trustedPublishing,
 } from './npm-identity.js';
 import type { Destination } from './publication-state.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
 export function hasCargoIdentity(env: NodeJS.ProcessEnv): boolean {
-  const provider = ciProvider(env);
-  return Boolean(
-    (provider === 'github' &&
-      env.ACTIONS_ID_TOKEN_REQUEST_URL &&
-      env.ACTIONS_ID_TOKEN_REQUEST_TOKEN) ||
-      (provider === 'gitlab' && env.CRATES_IO_ID_TOKEN),
+  return (
+    githubIdentity(env) ||
+    (ciProvider(env) === 'gitlab' && Boolean(env.CRATES_IO_ID_TOKEN))
   );
 }
 export function cargoPolicy(
@@ -23,19 +23,15 @@ export function cargoPolicy(
   options: Record<string, unknown>,
   previous?: Destination,
 ): Pick<Destination, 'cargoAuth'> {
-  const setting = options.trustedPublishing ?? 'auto';
-  if (![true, false, 'auto'].includes(setting as boolean | string))
-    return releaseError(
-      'cargo.trustedPublishing must be true, false or auto.',
-      'EWORKSPACECONFIG',
-    );
-  const enabled =
-    setting === true ||
-    (setting === 'auto' &&
-      (previous
-        ? previous.cargoAuth === 'oidc'
-        : hasCargoIdentity(context.env ?? process.env)));
-  return enabled ? { cargoAuth: 'oidc' } : {};
+  return trustedPublishing(
+    context,
+    'cargo',
+    options,
+    previous,
+    hasCargoIdentity,
+  )
+    ? { cargoAuth: 'oidc' }
+    : {};
 }
 
 export const cargoUserAgent =
@@ -67,14 +63,12 @@ export function createCargoIdentity(
             ? identityForAudience(env.CRATES_IO_ID_TOKEN ?? '', audience)
             : await identityToken(env, audience);
         const created = Date.now();
-        const response = await fetch(
+        const response = await safeFetch(
           `${api}/api/v1/trusted_publishing/tokens`,
           {
             method: 'POST',
             headers: { ...headers, 'content-type': 'application/json' },
             body: JSON.stringify({ jwt }),
-            redirect: 'error',
-            signal: AbortSignal.timeout(30_000),
           },
         );
         const data: unknown = await response.json();
@@ -99,13 +93,11 @@ export function createCargoIdentity(
       let failed = false;
       for (const [api, { token }] of credentials) {
         try {
-          const response = await fetch(
+          const response = await safeFetch(
             `${api}/api/v1/trusted_publishing/tokens`,
             {
               method: 'DELETE',
               headers: { ...headers, authorization: `Bearer ${token}` },
-              redirect: 'error',
-              signal: AbortSignal.timeout(30_000),
             },
           );
           if (!response.ok) throw new Error();

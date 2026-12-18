@@ -10,6 +10,7 @@ import {
   type PlanningState,
   type ReleaseNotes,
   receivesTag,
+  tagName,
   visibility,
 } from './plan-types.js';
 import { planNotes } from './planning.js';
@@ -81,12 +82,12 @@ export async function notesForRelease(
         commits: pkg.commits,
         lastRelease: {
           gitTag: pkg.currentVersion
-            ? `${pkg.id.replace(':', '/')}@${pkg.currentVersion}`
+            ? tagName(pkg.id, pkg.currentVersion)
             : undefined,
         },
         nextRelease: {
           version: pkg.nextVersion,
-          gitTag: `${pkg.id.replace(':', '/')}@${pkg.nextVersion}`,
+          gitTag: tagName(pkg.id, pkg.nextVersion),
         },
         options: {
           ...context.options,

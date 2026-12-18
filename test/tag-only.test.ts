@@ -1,21 +1,14 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parse } from 'smol-toml';
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanupFixtures } from './fixtures/cleanup.js';
 import { registry } from './fixtures/registry.js';
-import { fixture } from './fixtures/repository.js';
+import { fixture, write } from './fixtures/repository.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 afterEach(cleanupFixtures);
-
-const write = (root: string, files: Record<string, string>) => {
-  for (const [file, contents] of Object.entries(files)) {
-    mkdirSync(join(root, file, '..'), { recursive: true });
-    writeFileSync(join(root, file), contents);
-  }
-};
 
 // A deployed binary, a private library it links by path only, and a crate
 // published to a registry.

@@ -1,24 +1,27 @@
-import {
-  access,
-  cp,
-  mkdtemp,
-  readFile,
-  rm,
-  symlink,
-  writeFile,
-} from 'node:fs/promises';
-import { homedir, tmpdir } from 'node:os';
+import { constants } from 'node:fs';
+import { access, cp, readFile, symlink, writeFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { parse, stringify } from 'smol-toml';
 import { archiveFile } from './archive.js';
+import { packageId } from './attribution.js';
 import { npmChannel, releaseRoute } from './branches.js';
 import { cargoPolicy, cargoUserAgent } from './cargo-identity.js';
+import { cargoDependencies, workspaceDependency } from './cargo-manifest.js';
+import { safeFetch } from './http.js';
 import { git } from './journal.js';
 import { type Edit, editManifest } from './manifests.js';
 import { serviceURL } from './npm-identity.js';
+import {
+  npmAliasRange,
+  npmDependencySections,
+  npmTarget,
+  parseNpmSpec,
+} from './npm-manifest.js';
 import { createProvenance } from './npm-provenance.js';
 import {
+  distTag,
   npmPolicy,
   npmProbe,
   npmUpload,
@@ -33,13 +36,14 @@ import {
   uploadPython,
   validatePython,
 } from './python-publication.js';
-import { command, releaseError } from './release-io.js';
+import { command, releaseError, withTempDir } from './release-io.js';
 import { record } from './workspace-files.js';
 import type {
   WorkspaceInventory,
   WorkspacePackage,
 } from './workspace-types.js';
 
+const cratesIoIndex = 'https://index.crates.io/';
 function url(value: unknown): string {
   if (typeof value !== 'string')
     return releaseError(
@@ -206,6 +210,25 @@ function cargoPackageConfig(
     ...(Object.keys(source).length ? { source } : {}),
   };
 }
+// `npm config get` results per environment object, working directory and
+// key, kept for the process.
+const npmSettings = new WeakMap<object, Map<string, string>>();
+async function npmSetting(
+  context: VerifyConditionsContext,
+  key: string,
+): Promise<string> {
+  const env = context.env ?? process.env;
+  const settings = npmSettings.get(env) ?? new Map<string, string>();
+  npmSettings.set(env, settings);
+  const id = JSON.stringify([context.cwd ?? process.cwd(), key]);
+  const cached = settings.get(id);
+  if (cached !== undefined) return cached;
+  const value = (await command(context, 'npm', ['config', 'get', key]))
+    .toString()
+    .trim();
+  settings.set(id, value);
+  return value;
+}
 export async function destination(
   context: VerifyConditionsContext,
   config: Record<string, unknown>,
@@ -225,28 +248,14 @@ export async function destination(
       : {};
     let configured = options.registry ?? publish.registry;
     if (configured === undefined && pkg.name.startsWith('@')) {
-      configured = (
-        await command(context, 'npm', [
-          'config',
-          'get',
-          `${pkg.name.split('/')[0]}:registry`,
-        ])
-      )
-        .toString()
-        .trim();
+      configured = await npmSetting(
+        context,
+        `${pkg.name.split('/')[0]}:registry`,
+      );
       if (configured === 'undefined') configured = undefined;
     }
-    const registry = url(
-      configured ??
-        (await command(context, 'npm', ['config', 'get', 'registry']))
-          .toString()
-          .trim(),
-    );
-    const nativeAccess = (
-      await command(context, 'npm', ['config', 'get', 'access'])
-    )
-      .toString()
-      .trim();
+    const registry = url(configured ?? (await npmSetting(context, 'registry')));
+    const nativeAccess = await npmSetting(context, 'access');
     let access: unknown;
     if (options.access !== undefined) access = options.access;
     else if (publish.access !== undefined) access = publish.access;
@@ -260,9 +269,7 @@ export async function destination(
         : undefined) ??
       options.tag ??
       publish.tag ??
-      (await command(context, 'npm', ['config', 'get', 'tag']))
-        .toString()
-        .trim();
+      (await npmSetting(context, 'tag'));
     if (
       (access !== null && access !== 'public' && access !== 'restricted') ||
       typeof tag !== 'string' ||
@@ -316,14 +323,14 @@ export async function destination(
       `CARGO_REGISTRIES_${name.toUpperCase().replaceAll('-', '_')}_INDEX`
     ] ??
     (record(entry) ? entry.index : undefined) ??
-    (name === 'crates-io' ? 'sparse+https://index.crates.io/' : undefined);
+    (name === 'crates-io' ? `sparse+${cratesIoIndex}` : undefined);
   if (typeof index !== 'string' || !index.startsWith('sparse+'))
     return releaseError(
       'Cargo publishing requires a named HTTP sparse registry. Configure its index in .cargo/config.toml or CARGO_REGISTRIES_<NAME>_INDEX.',
       'EWORKSPACECONFIG',
     );
   const resolvedIndex = `${url(index.slice(7))}/`;
-  if (name === 'crates-io' && resolvedIndex !== 'https://index.crates.io/')
+  if (name === 'crates-io' && resolvedIndex !== cratesIoIndex)
     cargoPackageConfig(configuration, `sparse+${resolvedIndex}`);
   return {
     ecosystem: 'cargo',
@@ -361,11 +368,9 @@ async function request(
   try {
     const headers = new Headers(init.headers);
     headers.set('user-agent', cargoUserAgent);
-    const result = await fetch(target, {
+    const result = await safeFetch(target, {
       ...init,
       headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
     });
     if (result.status !== 404 && !result.ok)
       return releaseError(`Registry request failed (HTTP ${result.status}).`);
@@ -376,7 +381,7 @@ async function request(
     );
   }
 }
-export const cargoIndexPath = (name: string) => {
+const cargoIndexPath = (name: string) => {
   const lower = name.toLowerCase();
   if (lower.length < 3) return `${lower.length}/${lower}`;
   if (lower.length === 3) return `3/${lower[0]}/${lower}`;
@@ -440,6 +445,10 @@ export async function probe(
     return releaseError('Invalid Cargo sparse index response.');
   }
 }
+function plannedVersion(plan: ReleasePlan, target: WorkspacePackage) {
+  const planned = plan.packages.find((entry) => entry.id === packageId(target));
+  return planned?.nextVersion ?? planned?.currentVersion;
+}
 function npmArtifactManifest(
   pkg: PackagePlan,
   source: string,
@@ -450,37 +459,21 @@ function npmArtifactManifest(
   const value = JSON.parse(source) as Record<string, unknown>;
   const edits: Edit[] = [
     { field: ['publishConfig', 'registry'], value: dest.registry },
-    { field: ['publishConfig', 'tag'], value: dest.tag ?? 'latest' },
+    { field: ['publishConfig', 'tag'], value: distTag(dest) },
     { field: ['publishConfig', 'access'], value: dest.access ?? null },
   ];
-  for (const section of [
-    'dependencies',
-    'optionalDependencies',
-    'peerDependencies',
-    'devDependencies',
-  ]) {
+  for (const section of npmDependencySections) {
     const table = value[section];
     if (!record(table)) continue;
     for (const [name, spec] of Object.entries(table)) {
-      if (typeof spec !== 'string' || !/^(workspace:|file:|link:)/.test(spec))
-        continue;
-      let ref = spec.slice(spec.indexOf(':') + 1);
-      const alias = /^(@[^/]+\/[^@]+|[^@]+)@(.+)$/.exec(ref);
-      const path =
-        /^(?:file:|link:)/.test(spec) || ref.startsWith('.')
-          ? resolve(inventory.root, pkg.path, ref)
-          : undefined;
-      const target = inventory.packages.find(
-        (candidate) =>
-          candidate.ecosystem === 'npm' &&
-          (path
-            ? candidate.directory === path
-            : candidate.name === (alias?.[1] ?? name)),
-      );
-      const planned = plan.packages.find(
-        (entry) => entry.id === `npm:${target?.name}`,
-      );
-      const version = planned?.nextVersion ?? planned?.currentVersion;
+      const local =
+        typeof spec === 'string' ? parseNpmSpec(spec, name) : undefined;
+      if (!local) continue;
+      const path = local.path
+        ? resolve(inventory.root, pkg.path, local.ref)
+        : undefined;
+      const target = npmTarget(inventory, path, local.targetName);
+      const version = target && plannedVersion(plan, target);
       if (
         !target ||
         !version ||
@@ -489,7 +482,7 @@ function npmArtifactManifest(
         return releaseError(
           `Cannot publish unresolved or private local dependency ${name}.`,
         );
-      if (alias) ref = alias[2] ?? '*';
+      const ref = local.range;
       let range =
         path || ref === '*'
           ? version
@@ -501,35 +494,18 @@ function npmArtifactManifest(
       );
       if (!path && !['*', '^', '~'].includes(ref))
         range = update?.publishedRange ?? range;
-      if ((alias || name !== target.name) && !range.startsWith('npm:'))
-        range = `npm:${target.name}@${range}`;
-      edits.push({ field: [section, name], value: range });
+      edits.push({
+        field: [section, name],
+        value: npmAliasRange(
+          name,
+          target.name,
+          local.alias !== undefined,
+          range,
+        ),
+      });
     }
   }
   return editManifest('package.json', source, edits);
-}
-function cargoDependencyTables(data: Record<string, unknown>) {
-  return [
-    data,
-    ...(record(data.workspace) ? [data.workspace] : []),
-    ...(record(data.target) ? Object.values(data.target).filter(record) : []),
-  ];
-}
-function* cargoDependencies(data: Record<string, unknown>) {
-  for (const table of cargoDependencyTables(data)) {
-    for (const aliases of [
-      ['dependencies'],
-      ['build-dependencies', 'build_dependencies'],
-      ['dev-dependencies', 'dev_dependencies'],
-    ]) {
-      const section = aliases.find((name) => table[name] !== undefined);
-      if (section === undefined) continue;
-      const dependencies = table[section];
-      if (!record(dependencies)) continue;
-      for (const [name, dependency] of Object.entries(dependencies))
-        yield { table, section, dependencies, name, dependency };
-    }
-  }
 }
 async function stageCargoDependencies(
   context: VerifyConditionsContext,
@@ -544,22 +520,16 @@ async function stageCargoDependencies(
       await command(context, 'git', ['show', `${plan.head}:Cargo.toml`])
     ).toString(),
   );
-  const workspaceDependencies =
-    record(original.workspace) && record(original.workspace.dependencies)
-      ? original.workspace.dependencies
-      : {};
+  const rootWorkspace = record(original.workspace) ? original.workspace : {};
   const member = inventory.packages.find(
     (entry) => entry.ecosystem === 'cargo' && entry.name === pkg.name,
   );
   const runtimeWorkspaceDependencies = new Set<string>();
-  for (const { section, name, dependency } of cargoDependencies(
+  for (const { section, name, value } of cargoDependencies(
     member?.manifest ?? {},
+    { workspace: true },
   ))
-    if (
-      !section.startsWith('dev') &&
-      record(dependency) &&
-      dependency.workspace === true
-    )
+    if (!section.startsWith('dev') && record(value) && value.workspace === true)
       runtimeWorkspaceDependencies.add(name);
   let stagedCratesIoIndex: string | undefined;
   const routeStagedCratesIo = (target: Destination) => {
@@ -567,7 +537,7 @@ async function stageCargoDependencies(
       target.ecosystem !== 'cargo' ||
       target.registry !== 'crates-io' ||
       target.index === undefined ||
-      target.index === 'https://index.crates.io/'
+      target.index === cratesIoIndex
     )
       return;
     if (
@@ -596,11 +566,11 @@ async function stageCargoDependencies(
       section,
       dependencies: deps,
       name,
-      dependency: dep,
-    } of cargoDependencies(data)) {
+      value: dep,
+    } of cargoDependencies(data, { workspace: true })) {
       if (!record(dep)) continue;
       const inherited =
-        dep.workspace === true ? workspaceDependencies[name] : dep;
+        dep.workspace === true ? workspaceDependency(rootWorkspace, name) : dep;
       if (
         section.startsWith('dev') &&
         record(inherited) &&
@@ -615,7 +585,7 @@ async function stageCargoDependencies(
       if (typeof dep.path !== 'string') continue;
       // Unused workspace definitions need no registry route. A sibling
       // runtime user may have materialized a shared version during planning.
-      const declared = workspaceDependencies[name];
+      const declared = workspaceDependency(rootWorkspace, name);
       if (
         table === data.workspace &&
         record(declared) &&
@@ -634,16 +604,13 @@ async function stageCargoDependencies(
             ),
       );
       if (!target) continue;
-      const planned = plan.packages.find(
-        (entry) => entry.id === `cargo:${target.name}`,
-      );
-      const version = planned?.nextVersion ?? planned?.currentVersion;
+      const version = plannedVersion(plan, target);
       if (typeof dep.version !== 'string' && version) dep.version = version;
       const targetDestination = await destination(context, config, target);
       routeStagedCratesIo(targetDestination);
       if (
         targetDestination.registry === 'crates-io' &&
-        targetDestination.index === 'https://index.crates.io/'
+        targetDestination.index === cratesIoIndex
       )
         delete dep.registry;
       else dep.registry = targetDestination.registry;
@@ -652,7 +619,9 @@ async function stageCargoDependencies(
       changed = true;
     }
     if (omitted.size && record(data.features)) {
-      for (const { table, name } of cargoDependencies(data))
+      for (const { table, name } of cargoDependencies(data, {
+        workspace: true,
+      }))
         if (table !== data.workspace) omitted.delete(name);
       // Native Cargo removes feature references to dev dependencies omitted
       // from publication, while retaining aliases still used by other tables.
@@ -670,6 +639,21 @@ async function stageCargoDependencies(
   return stagedCratesIoIndex;
 }
 
+// A packed npm manifest must carry the planned version and frozen publish policy.
+function npmManifestMatches(
+  manifest: Record<string, unknown>,
+  pkg: PackagePlan,
+  dest: Destination,
+): boolean {
+  return (
+    manifest.name === pkg.name &&
+    manifest.version === pkg.nextVersion &&
+    record(manifest.publishConfig) &&
+    manifest.publishConfig.registry === dest.registry &&
+    manifest.publishConfig.tag === dest.tag &&
+    (manifest.publishConfig.access ?? null) === (dest.access ?? null)
+  );
+}
 export async function pack(
   context: VerifyConditionsContext,
   dest: Destination,
@@ -680,9 +664,8 @@ export async function pack(
   prepared: string,
 ): Promise<{ bytes: Buffer; metadata: unknown }> {
   if (pkg.ecosystem === 'python') {
-    const directory = await mkdtemp(join(tmpdir(), 'workspace-python-build-'));
-    const source = join(directory, 'source');
-    try {
+    return withTempDir('workspace-python-build-', async (directory) => {
+      const source = join(directory, 'source');
       await command(context, 'git', [
         'clone',
         '--shared',
@@ -699,18 +682,13 @@ export async function pack(
         prepared,
       ]);
       return await buildPython(context, pkg, source, directory);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    });
   }
   if (pkg.ecosystem === 'npm') {
     const canonical = await readFile(
       join(inventory.root, pkg.path, 'package.json'),
       'utf8',
     );
-    const directory = await mkdtemp(join(tmpdir(), 'workspace-pack-'));
-    const source = join(directory, 'source');
-    const file = join(source, pkg.path, 'package.json');
     const packedManifest = npmArtifactManifest(
       pkg,
       canonical,
@@ -718,7 +696,9 @@ export async function pack(
       inventory,
       dest,
     );
-    try {
+    return withTempDir('workspace-pack-', async (directory) => {
+      const source = join(directory, 'source');
+      const file = join(source, pkg.path, 'package.json');
       await stageSource(context, inventory.root, source, plan.head, false);
       // Reuse installed build tools without copying node_modules or modifying source manifests.
       for (const path of new Set([
@@ -771,14 +751,7 @@ export async function pack(
       const packed = JSON.parse(
         await archiveFile(bytes, 'package/package.json'),
       ) as Record<string, unknown>;
-      if (
-        packed.name !== pkg.name ||
-        packed.version !== pkg.nextVersion ||
-        !record(packed.publishConfig) ||
-        packed.publishConfig.registry !== dest.registry ||
-        packed.publishConfig.tag !== dest.tag ||
-        (packed.publishConfig.access ?? null) !== (dest.access ?? null)
-      )
+      if (!npmManifestMatches(packed, pkg, dest))
         return releaseError(
           'Packed npm manifest differs from the frozen publication policy.',
           'EWORKSPACEARTIFACT',
@@ -794,13 +767,10 @@ export async function pack(
           () => npmVisibility(context, dest, pkg.name),
         ),
       };
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    });
   }
-  const directory = await mkdtemp(join(tmpdir(), 'workspace-cargo-'));
-  const source = join(directory, 'source');
-  try {
+  return withTempDir('workspace-cargo-', async (directory) => {
+    const source = join(directory, 'source');
     await stageSource(context, inventory.root, source, plan.head, true);
     const stagedCratesIoIndex = await stageCargoDependencies(
       context,
@@ -834,7 +804,7 @@ export async function pack(
     const customCratesIo =
       dest.registry === 'crates-io' &&
       typeof dest.index === 'string' &&
-      dest.index !== 'https://index.crates.io/';
+      dest.index !== cratesIoIndex;
     if (
       customCratesIo &&
       stagedCratesIoIndex !== undefined &&
@@ -937,9 +907,7 @@ export async function pack(
       ),
       metadata: meta,
     };
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
+  });
 }
 export async function upload(
   context: VerifyConditionsContext,
@@ -1005,13 +973,8 @@ export async function validateArtifact(
     );
     if (
       !record(value) ||
-      value.name !== pkg.name ||
-      value.version !== pkg.nextVersion ||
       value.private ||
-      !record(value.publishConfig) ||
-      value.publishConfig.registry !== dest.registry ||
-      value.publishConfig.tag !== dest.tag ||
-      (value.publishConfig.access ?? null) !== (dest.access ?? null)
+      !npmManifestMatches(value, pkg, dest)
     )
       return releaseError(
         'Retained npm manifest differs from the frozen policy.',
@@ -1033,6 +996,9 @@ export async function validateArtifact(
   }
 }
 
+// The ignored-file list of a checkout, per (working directory, root, head),
+// kept for the process.
+const ignoredPaths = new Map<string, string[]>();
 async function stageSource(
   context: VerifyConditionsContext,
   root: string,
@@ -1052,25 +1018,31 @@ async function stageSource(
   await command({ ...context, cwd: source }, 'git', ['read-tree', head]);
   await cp(root, source, {
     recursive: true,
+    // Copy-on-write filesystems clone; others fall back to a copy.
+    mode: constants.COPYFILE_FICLONE,
     filter: (path) =>
       !['.git', 'node_modules', ...(cargo ? ['target'] : [])].includes(
         basename(path),
       ),
   });
   // Preserve all ignore sources, including local info/exclude and core.excludesFile.
-  const ignored = (
-    await command(context, 'git', [
-      'ls-files',
-      '--others',
-      '--ignored',
-      '--directory',
-      '--exclude-standard',
-      '-z',
-    ])
-  )
-    .toString()
-    .split('\0')
-    .filter(Boolean);
+  const key = JSON.stringify([context.cwd, root, head]);
+  const ignored =
+    ignoredPaths.get(key) ??
+    (
+      await command(context, 'git', [
+        'ls-files',
+        '--others',
+        '--ignored',
+        '--directory',
+        '--exclude-standard',
+        '-z',
+      ])
+    )
+      .toString()
+      .split('\0')
+      .filter(Boolean);
+  ignoredPaths.set(key, ignored);
   if (ignored.some((path) => /[\r\n]/.test(path)))
     return releaseError(
       'Ignored paths containing newlines cannot be staged safely.',
