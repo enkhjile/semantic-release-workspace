@@ -2,7 +2,7 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, expect, test } from 'vitest';
 import { attributeCommits } from '../src/attribution.js';
-import { discoverWorkspaces } from '../src/discovery.js';
+import { discoverWorkspaces, sharedFileEntries } from '../src/discovery.js';
 import { fixture, roots } from './fixtures/repository.js';
 
 afterEach(() => {
@@ -87,7 +87,7 @@ test('initial root commits and shared glob overrides retain their owners', async
     { cwd: f.cwd, env: process.env },
     inventory.packages,
     [shared],
-    ['package.json'],
+    sharedFileEntries(inventory, ['package.json']),
   );
   expect([...all.values()].every((commits) => commits.length === 1)).toBe(true);
 });
@@ -105,8 +105,32 @@ test('shared changes skip packages whose manifest does not exist at that commit'
     { cwd: f.cwd, env: process.env },
     inventory.packages,
     [after, created, before],
-    ['shared.config'],
+    sharedFileEntries(inventory, ['shared.config']),
   );
   expect(owners.get('npm:a')).toEqual([after, before]);
   expect(owners.get('npm:c')).toEqual([after, created]);
+});
+
+test('a shared entry with packages counts only for those packages and keeps path owners', async () => {
+  const f = repo();
+  f.file('Dockerfile', 'FROM scratch');
+  f.file('packages/b/index.js', 'b');
+  const commit = f.change('fix: rebuild image');
+  const inventory = await discoverWorkspaces(f.cwd);
+  const attribute = (sharedFiles: unknown) =>
+    attributeCommits(
+      { cwd: f.cwd, env: process.env },
+      inventory.packages,
+      [commit],
+      sharedFileEntries(inventory, sharedFiles),
+    );
+  const owners = await attribute([
+    { files: ['Dockerfile'], packages: ['npm:a'] },
+  ]);
+  expect(owners.get('npm:a')).toEqual([commit]);
+  expect(owners.get('npm:b')).toEqual([commit]);
+  const only = await attribute([
+    { files: ['packages/b/**'], packages: ['npm:a'] },
+  ]);
+  expect(only.get('npm:b')).toEqual([commit]);
 });

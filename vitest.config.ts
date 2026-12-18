@@ -7,6 +7,7 @@ const unit = [
   'test/manifests.test.ts',
   'test/publication-state.test.ts',
   'test/python-versions.test.ts',
+  'test/shared-files-config.test.ts',
   'test/tag-only-config.test.ts',
 ];
 
