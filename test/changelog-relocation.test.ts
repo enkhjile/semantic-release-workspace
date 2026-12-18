@@ -170,7 +170,7 @@ test('co-locating, splitting and reuniting packages preserves each changelog ent
       for (const version of ['1.1.0', '1.1.1'])
         expect(
           text.match(
-            new RegExp(`## ${id}@${version.replaceAll('.', '\\.')}`, 'g'),
+            new RegExp(`## \`${id}@${version.replaceAll('.', '\\.')}\``, 'g'),
           ) ?? [],
           `${id}@${version}`,
         ).toHaveLength(1);
@@ -222,7 +222,7 @@ test('co-locating, splitting and reuniting packages preserves each changelog ent
       for (const version of ['1.1.0', '1.1.1', '1.1.2', '1.1.3', '1.1.4'])
         expect(
           text.match(
-            new RegExp(`## ${id}@${version.replaceAll('.', '\\.')}`, 'g'),
+            new RegExp(`## \`${id}@${version.replaceAll('.', '\\.')}\``, 'g'),
           ) ?? [],
           `${id}@${version}`,
         ).toHaveLength(1);
