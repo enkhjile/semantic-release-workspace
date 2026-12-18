@@ -114,7 +114,7 @@ a version that was never published. Members added after the old release
 commit need no migration tag:
 [`sharedFiles`](reference.md#package-versions-and-dependencies) changes count
 for a package only once its manifest exists. Plugin versions before
-1.3.2 also counted earlier shared changes; with those versions and
+1.4.0 also counted earlier shared changes; with those versions and
 `sharedFiles` set, tag a new member's declared version at the commit that
 added it.
 
