@@ -269,8 +269,10 @@ commit's manifest. Like every private package it is never packed, probed or
 uploaded, so it needs no registry configuration or credentials. Its
 `npm/<name>@<version>`, `cargo/<name>@<version>` or
 `python/<normalized-name>@<version>` tag points to the prepared commit, so a build from that tag sees the new
-manifest version. The plugin does not update lockfiles: a Cargo build from the
-tag with `--locked` fails because `Cargo.lock` still records the source version.
+manifest version. When the source commit tracks a root `Cargo.lock`, the
+prepared commit also sets its workspace member versions, so a Cargo build from
+the tag with `--locked` works. Other lockfiles, such as `package-lock.json` or
+`uv.lock`, keep the source versions.
 
 Tag-only packages count as private for dependencies. When a published npm
 package or crate is released in a batch and depends on a tag-only package, planning

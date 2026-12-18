@@ -99,7 +99,8 @@ rebuild, including when only one file reached the registry.
 
 [Manifest editing](../src/manifests.ts) and [release IO](../src/release-io.ts)
 construct a detached prepared commit containing released versions, required local
-reference edits and an optional root changelog. Explicit dependency requirements
+reference edits, member versions in a tracked root `Cargo.lock` and an optional
+root changelog. Explicit dependency requirements
 remain unchanged. Package tags point there while the source branch
 stays at its original commit. This preserves development history while making
 the released manifest state available through Git.
