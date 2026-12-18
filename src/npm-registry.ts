@@ -1,4 +1,3 @@
-import { createHash } from 'node:crypto';
 import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -9,6 +8,7 @@ import npmPublish from 'libnpmpublish';
 import npmFetch from 'npm-registry-fetch';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { archiveFile } from './archive.js';
+import { digest, integrity } from './hashes.js';
 import { hasIdentity, publishingOptions } from './npm-identity.js';
 import { provenanceBundle, sigstorePolicy } from './npm-provenance.js';
 import type { PackagePlan } from './plan-types.js';
@@ -16,7 +16,8 @@ import type { Destination } from './publication-state.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
-export async function npmConfiguration(context: VerifyConditionsContext) {
+export const distTag = (dest: Destination) => dest.tag ?? 'latest';
+async function npmConfiguration(context: VerifyConditionsContext) {
   const config = new Config({
     ...npmDefinitions,
     npmPath: dirname(
@@ -51,7 +52,7 @@ async function options(
       ...flat,
       registry: dest.registry,
       ...(scope ? { [`${scope}:registry`]: dest.registry } : {}),
-      defaultTag: dest.tag ?? 'latest',
+      defaultTag: distTag(dest),
       access: dest.access ?? null,
       fetchRetries: 0,
       retry: { retries: 0 },
@@ -225,8 +226,8 @@ export async function npmUpload(
     const tarballName = `${name}-${version}.tgz`;
     const serialized = JSON.stringify(bundle);
     const dist = {
-      integrity: `sha512-${createHash('sha512').update(bytes).digest('base64')}`,
-      shasum: createHash('sha1').update(bytes).digest('hex'),
+      integrity: integrity(bytes),
+      shasum: digest(bytes, 'sha1'),
       tarball: `${dest.registry}/${name}/-/${tarballName}`,
     };
     await npmFetch(`${dest.registry}/${encodeURIComponent(name)}`, {
@@ -238,7 +239,7 @@ export async function npmUpload(
         name,
         description: manifest.description,
         access: dest.access ?? null,
-        'dist-tags': { [dest.tag ?? 'latest']: version },
+        'dist-tags': { [distTag(dest)]: version },
         versions: {
           [version]: {
             ...manifest,
@@ -324,7 +325,7 @@ export async function npmSetChannel(
         Object.values(data).some((value) => typeof value !== 'string')
       )
         throw new Error();
-      return data[dest.tag ?? 'latest'];
+      return data[distTag(dest)];
     } catch {
       return releaseError(
         'Cannot verify npm distribution channel. Check registry access and redirects.',
@@ -334,7 +335,7 @@ export async function npmSetChannel(
   if ((await read()) === version) return;
   let failure: unknown;
   try {
-    await npmFetch(`${endpoint}/${encodeURIComponent(dest.tag ?? 'latest')}`, {
+    await npmFetch(`${endpoint}/${encodeURIComponent(distTag(dest))}`, {
       ...(await publishingOptions(context, dest, name, opts)),
       method: 'PUT',
       body: JSON.stringify(version),

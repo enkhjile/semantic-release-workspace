@@ -3,7 +3,6 @@ import type { Stats } from 'node:fs';
 import {
   chmod,
   lstat,
-  mkdtemp,
   readFile,
   rename,
   rm,
@@ -14,7 +13,7 @@ import SemanticReleaseError from '@semantic-release/error';
 import { type AST, parseTOML } from 'toml-eslint-parser';
 import { git } from './journal.js';
 import type { ReleasePlan } from './plan-types.js';
-import { readGitFile } from './release-io.js';
+import { readGitFile, withTempDir } from './release-io.js';
 import { record } from './workspace-files.js';
 
 export interface Edit {
@@ -288,19 +287,20 @@ export async function applyManifests(
         await rm(file, { force: true });
         continue;
       }
-      const directory = await mkdtemp(join(gitDir, 'workspace-manifest-'));
-      try {
-        const temporary = join(directory, 'manifest');
-        await writeFile(
-          temporary,
-          restore ? (change.before as string) : change.after,
-        );
-        await chmod(temporary, mode);
-        // Before/after bytes stay intact even if this process terminates mid-write.
-        await rename(temporary, file);
-      } finally {
-        await rm(directory, { recursive: true, force: true });
-      }
+      await withTempDir(
+        'workspace-manifest-',
+        async (directory) => {
+          const temporary = join(directory, 'manifest');
+          await writeFile(
+            temporary,
+            restore ? (change.before as string) : change.after,
+          );
+          await chmod(temporary, mode);
+          // Before/after bytes stay intact even if this process terminates mid-write.
+          await rename(temporary, file);
+        },
+        gitDir,
+      );
     }
   if (conflict)
     throw new SemanticReleaseError(

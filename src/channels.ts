@@ -3,14 +3,16 @@ import type {
   VerifyConditionsContext,
 } from 'semantic-release';
 import { gt, prerelease } from 'semver';
+import { packageId } from './attribution.js';
 import { assertPendingBranches, npmChannel } from './branches.js';
 import { discoverWorkspaces } from './discovery.js';
 import {
-  executeGit,
+  branchRef,
   git,
   historyAnchor,
   type Journal,
   snapshot,
+  writeNote,
 } from './journal.js';
 import { verifyProvenance } from './npm-provenance.js';
 import { npmSetChannel } from './npm-registry.js';
@@ -20,11 +22,11 @@ import { publishing } from './publication.js';
 import { comparableVersion, validPackageVersion } from './python-versions.js';
 import { destination, probe, validateArtifact } from './registries.js';
 import {
-  digest,
   fetchRef,
   readArtifact,
   refFor,
   releaseError,
+  scopeFor,
 } from './release-io.js';
 import { notesForPromotion } from './release-notes.js';
 import { record } from './workspace-files.js';
@@ -63,21 +65,13 @@ function validVersions(value: unknown): value is PackageVersion[] {
   );
 }
 const promotionRef = (context: VerifyConditionsContext) =>
-  `refs/notes/workspace-release-channels/${digest(context.branch.name)}`;
+  branchRef('workspace-release-channels', context.branch.name);
 async function save(context: VerifyConditionsContext, promotion: Promotion) {
-  const ref = promotionRef(context);
-  const anchor = await historyAnchor(context);
-  await executeGit(
+  await writeNote(
     context,
-    ['notes', `--ref=${ref}`, 'add', '-f', '-F', '-', anchor],
-    JSON.stringify(promotion),
-  );
-  await git(
-    context,
-    'push',
-    '--',
-    context.options.repositoryUrl ?? '',
-    `${ref}:${ref}`,
+    promotionRef(context),
+    await historyAnchor(context),
+    promotion,
   );
 }
 export async function promotionSource(context: GenerateNotesContext) {
@@ -253,8 +247,7 @@ async function applyPromotion(
         'Promotion artifact history is incomplete.',
         'EWORKSPACEARTIFACT',
       );
-    const route = origin.planning?.plan.release;
-    const scope = route ? digest(JSON.stringify(route)) : undefined;
+    const scope = scopeFor(origin.planning?.plan.release);
     if (
       publication.artifact.ref !== refFor(origin.head, version.id, scope) ||
       (await fetchRef(context, refFor(origin.head, undefined, scope))) !==
@@ -274,7 +267,7 @@ async function applyPromotion(
         'EWORKSPACEARTIFACT',
       );
     const discovered = inventory.packages.find(
-      (entry) => `${entry.ecosystem}:${entry.name}` === version.id,
+      (entry) => packageId(entry) === version.id,
     );
     if (!discovered)
       releaseError(

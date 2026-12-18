@@ -1,10 +1,12 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { VerifyConditionsContext } from 'semantic-release';
 import { attest, type Bundle, verify } from 'sigstore';
+import { digest } from './hashes.js';
+import { safeFetch } from './http.js';
 import { ciProvider, identityToken, serviceURL } from './npm-identity.js';
 import type { PackagePlan } from './plan-types.js';
 import type { Destination } from './publication-state.js';
@@ -12,12 +14,14 @@ import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
 
 const payloadType = 'application/vnd.in-toto+json';
-export function npmSubject(name: string, version: string, bytes: Buffer) {
+function npmSubject(name: string, version: string, bytes: Buffer) {
   return {
     name: `pkg:npm/${name.replace('@', '%40')}@${version}`,
-    digest: { sha512: createHash('sha512').update(bytes).digest('hex') },
+    digest: { sha512: digest(bytes, 'sha512') },
   };
 }
+const tufRootDigest = async (context: VerifyConditionsContext, path: string) =>
+  digest(await readFile(resolve(context.cwd ?? process.cwd(), path)));
 export async function sigstorePolicy(
   context: VerifyConditionsContext,
   value: unknown,
@@ -31,15 +35,13 @@ export async function sigstorePolicy(
       if (url.search) throw new Error();
       return url.href.replace(/\/$/, '');
     });
-    const root = await readFile(
-      resolve(context.cwd ?? process.cwd(), value.tufRootPath),
-    );
+    const rootDigest = await tufRootDigest(context, value.tufRootPath);
     return {
       fulcioURL: urls[0] as string,
       rekorURL: urls[1] as string,
       tufMirrorURL: urls[2] as string,
       tufRootPath: value.tufRootPath,
-      tufRootDigest: createHash('sha256').update(root).digest('hex'),
+      tufRootDigest: rootDigest,
     };
   } catch {
     return releaseError(
@@ -68,12 +70,10 @@ async function signingGateway(dest: Destination) {
         if (size > 1024 * 1024) throw new Error();
         chunks.push(chunk);
       }
-      const response = await fetch(target, {
+      const response = await safeFetch(target, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: Buffer.concat(chunks),
-        redirect: 'error',
-        signal: AbortSignal.timeout(30_000),
       });
       if (!response.ok) throw new Error();
       const body = await response.text();
@@ -424,15 +424,12 @@ export async function verifyProvenance(
     )
       throw new Error();
     const custom = dest.sigstore;
-    if (custom) {
-      const root = await readFile(
-        resolve(context.cwd ?? process.cwd(), custom.tufRootPath),
-      );
-      if (
-        createHash('sha256').update(root).digest('hex') !== custom.tufRootDigest
-      )
-        throw new Error();
-    }
+    if (
+      custom &&
+      (await tufRootDigest(context, custom.tufRootPath)) !==
+        custom.tufRootDigest
+    )
+      throw new Error();
     const signer = await verify(bundle, {
       certificateIssuer: String(source.issuer),
       ...(custom

@@ -10,11 +10,11 @@ import {
 } from './plan-types.js';
 import { comparableVersion } from './python-versions.js';
 import {
-  digest,
   fetchRef,
   readGitFile,
   refFor,
   releaseError,
+  scopeFor,
 } from './release-io.js';
 
 type Planning = PlanningState & { current: Snapshot };
@@ -71,11 +71,10 @@ async function verifyChangelog(
   context: VerifyConditionsContext,
   { journal, change }: ChangelogOrigin,
 ): Promise<void> {
-  const route = journal.planning?.plan.release;
   const ref = refFor(
     journal.head,
     undefined,
-    route ? digest(JSON.stringify(route)) : undefined,
+    scopeFor(journal.planning?.plan.release),
   );
   if (
     !journal.execution ||

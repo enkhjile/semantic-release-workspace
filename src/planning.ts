@@ -29,6 +29,7 @@ import {
   type PackageVersion,
   type ReleasePlan,
   receivesTag,
+  tagPrefix,
   visibility,
 } from './plan-types.js';
 import { comparableVersion, validPackageVersion } from './python-versions.js';
@@ -119,7 +120,7 @@ export async function createVersionPlan(
     let version = previous?.version ?? declared;
     let taggedVersion = previous?.version;
     let tagHead = previous?.head;
-    const prefix = `${pkg.ecosystem}/${pkg.name}@`;
+    const prefix = tagPrefix(pkg.ecosystem, pkg.name);
     for (const [tag, source] of tags) {
       if (!tag.startsWith(prefix)) continue;
       const candidate = tag.slice(prefix.length);
@@ -200,7 +201,7 @@ export async function createVersionPlan(
       : undefined;
   for (const pkg of packages) {
     if (!pkg.nextVersion || !receivesTag(pkg)) continue;
-    const prefix = `${pkg.ecosystem}/${pkg.name}@`;
+    const prefix = tagPrefix(pkg.ecosystem, pkg.name);
     const expectedTag = `${prefix}${pkg.nextVersion}`;
     let tags = allTags.has(expectedTag) ? [expectedTag] : [];
     if (pkg.ecosystem === 'python') {

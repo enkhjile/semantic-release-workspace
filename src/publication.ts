@@ -1,5 +1,6 @@
 import type { VerifyConditionsContext } from 'semantic-release';
 import { parse } from 'smol-toml';
+import { packageId } from './attribution.js';
 import { createCargoIdentity, hasCargoIdentity } from './cargo-identity.js';
 import { cargoPublicationDependencies } from './dependencies.js';
 import { discoverWorkspaces } from './discovery.js';
@@ -16,7 +17,7 @@ import {
   validateProvenanceContext,
   verifyProvenance,
 } from './npm-provenance.js';
-import type { PackagePlan, PlanningState } from './plan-types.js';
+import { type PackagePlan, type PlanningState, tagName } from './plan-types.js';
 import type {
   Destination,
   Execution,
@@ -70,9 +71,6 @@ export function npmVisibilityTimeout(config: Record<string, unknown>): number {
       'EWORKSPACECONFIG',
     );
   return timeout;
-}
-function tagName(id: string, version: string): string {
-  return `${id.replace(':', '/')}@${version}`;
 }
 async function tags(
   context: VerifyConditionsContext,
@@ -165,7 +163,7 @@ export async function preflight(
     (entry) => entry.nextVersion && !entry.private,
   )) {
     const source = inventory.packages.find(
-      (entry) => `${entry.ecosystem}:${entry.name}` === pkg.id,
+      (entry) => packageId(entry) === pkg.id,
     );
     if (!source)
       return releaseError('Discovered packages changed.', 'EWORKSPACEPLAN');

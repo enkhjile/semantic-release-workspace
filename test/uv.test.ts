@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, test } from 'vitest';
 import { discoverWorkspaces } from '../src/discovery.js';
 import { cleanupFixtures } from './fixtures/cleanup.js';
-import { fixture } from './fixtures/repository.js';
+import { fixture, planFrom } from './fixtures/repository.js';
 
 afterEach(cleanupFixtures);
 function setup() {
@@ -42,10 +42,7 @@ function preview(
   const result = f.run({ ...settings, dryRun: true });
   expect(result.ok, result.logs).toBe(true);
   if (!result.result) throw new Error('Expected release preview');
-  return JSON.parse(
-    result.result.nextRelease.notes.match(/```json\n([\s\S]*?)\n```/)?.[1] ??
-      '{}',
-  );
+  return planFrom(result);
 }
 
 describe('uv discovery', () => {

@@ -1,5 +1,6 @@
 import npmFetch from 'npm-registry-fetch';
 import type { VerifyConditionsContext } from 'semantic-release';
+import { safeFetch } from './http.js';
 import type { Destination } from './publication-state.js';
 import { releaseError } from './release-io.js';
 import { record } from './workspace-files.js';
@@ -89,13 +90,11 @@ export async function identityToken(
       throw new Error();
     const url = new URL(serviceURL(env.ACTIONS_ID_TOKEN_REQUEST_URL));
     url.searchParams.set('audience', audience);
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
       headers: {
         authorization: `Bearer ${env.ACTIONS_ID_TOKEN_REQUEST_TOKEN}`,
         accept: 'application/json',
       },
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
     });
     const data: unknown = await response.json();
     if (

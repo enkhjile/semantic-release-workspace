@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, expect, test, vi } from 'vitest';
 import { cleanupFixtures } from './fixtures/cleanup.js';
 import { registry } from './fixtures/registry.js';
-import { fixture } from './fixtures/repository.js';
+import { checkout, fixture } from './fixtures/repository.js';
 
 vi.setConfig({ testTimeout: 120_000 });
 afterEach(cleanupFixtures);
@@ -29,10 +29,6 @@ function workspace(names = ['a', 'b']) {
   repo.git(repo.cwd, 'add', '.');
   repo.commit('feat: add packages');
   return repo;
-}
-function checkout(repo: ReturnType<typeof fixture>, branch: string) {
-  repo.git(repo.cwd, 'checkout', '-b', branch);
-  repo.git(repo.cwd, 'push', '-u', 'origin', branch);
 }
 function change(
   repo: ReturnType<typeof fixture>,
