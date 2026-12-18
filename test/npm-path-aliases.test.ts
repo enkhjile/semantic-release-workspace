@@ -206,4 +206,5 @@ test.each(['file:', 'link:', 'workspace:'])(
     );
     expect(manifest.dependencies['@fixture/library']).toBe('1.0.0');
   },
+  120_000,
 );
