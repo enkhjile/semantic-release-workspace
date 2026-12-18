@@ -7,6 +7,17 @@ import { releaseError } from './release-io.js';
 export function branchType(context: VerifyConditionsContext): string {
   return 'type' in context.branch ? String(context.branch.type) : 'release';
 }
+// Whether a prerelease version belongs to this prerelease branch's series.
+export function ownSeries(
+  context: VerifyConditionsContext,
+  version: string,
+): boolean {
+  return (
+    branchType(context) === 'prerelease' &&
+    prerelease(version)?.slice(0, -1).join('.') ===
+      String(context.branch.prerelease)
+  );
+}
 export function releaseRoute(
   context: VerifyConditionsContext,
 ): ReleasePlan['release'] {
@@ -45,14 +56,29 @@ export function nextPackageVersion(
   ecosystem = 'npm',
 ): string {
   if (current !== null) current = comparableVersion(`${ecosystem}:`, current);
+  const preid =
+    branchType(context) === 'prerelease'
+      ? String(context.branch.prerelease)
+      : undefined;
+  // semantic-release bumps a prerelease from another channel from its release
+  // version; this extends that to release branches, so a SemVer version outside
+  // this branch's series (such as a declared 0.0.0-development placeholder)
+  // counts as its release version. Python stages are ordered, so a later stage
+  // stays a baseline to exceed.
+  if (
+    ecosystem !== 'python' &&
+    current &&
+    prerelease(current) &&
+    !ownSeries(context, current)
+  )
+    current = current.slice(0, current.indexOf('-'));
   const next = current ? inc(current, type) : '1.0.0';
   if (!next)
     return releaseError(
       'Cannot increment package version.',
       'EWORKSPACEVERSION',
     );
-  if (branchType(context) !== 'prerelease') return next;
-  const preid = String(context.branch.prerelease);
+  if (preid === undefined) return next;
   const result =
     current && prerelease(current) && next === current.split('-')[0]
       ? (inc(current, 'prerelease', preid) ??
