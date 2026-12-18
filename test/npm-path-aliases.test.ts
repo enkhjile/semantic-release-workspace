@@ -152,3 +152,58 @@ test.each(
   },
   120_000,
 );
+
+test.each(['file:', 'link:', 'workspace:'])(
+  'publishes a %s path containing @ as the target version, not an alias',
+  async (protocol) => {
+    const repo = fixture();
+    const service = await registry();
+    const file = (path: string, value: string) => {
+      mkdirSync(join(repo.cwd, path, '..'), { recursive: true });
+      writeFileSync(join(repo.cwd, path), value);
+    };
+    file(
+      'package.json',
+      JSON.stringify({
+        private: true,
+        workspaces: ['packages/*', 'packages/@fixture/*'],
+      }),
+    );
+    file(
+      'packages/@fixture/library/package.json',
+      JSON.stringify({ name: '@fixture/library', version: '1.0.0' }),
+    );
+    file('packages/@fixture/library/index.js', 'export const value = 1;');
+    file(
+      'packages/app/package.json',
+      JSON.stringify({
+        name: 'path-app',
+        version: '1.0.0',
+        dependencies: {
+          '@fixture/library': `${protocol}../@fixture/library`,
+        },
+      }),
+    );
+    file('packages/app/index.js', 'export const value = 1;');
+    repo.git(repo.cwd, 'add', '.');
+    repo.commit('chore: add packages');
+    file('packages/app/index.js', 'export const value = 2;');
+    repo.git(repo.cwd, 'add', '.');
+    repo.commit('fix: repair application');
+    const result = repo.run({
+      env: service.env,
+      pluginConfig: { publish: true, npm: { registry: service.url } },
+    });
+    expect(result.ok, result.logs).toBe(true);
+    const manifest = JSON.parse(
+      await archiveFile(
+        Buffer.from(
+          service.state().npm['path-app']['1.0.1'].artifact,
+          'base64',
+        ),
+        'package/package.json',
+      ),
+    );
+    expect(manifest.dependencies['@fixture/library']).toBe('1.0.0');
+  },
+);

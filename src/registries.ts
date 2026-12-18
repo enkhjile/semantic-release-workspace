@@ -496,7 +496,6 @@ function npmArtifactManifest(
         range = update?.publishedRange ?? range;
       edits.push({
         field: [section, name],
-        // Packing wraps any `<name>@<range>` ref, paths included.
         value: npmAliasRange(
           name,
           target.name,
