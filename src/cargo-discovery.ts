@@ -1,3 +1,4 @@
+import { stat } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
 import SemanticReleaseError from '@semantic-release/error';
 import glob from 'fast-glob';
@@ -165,7 +166,14 @@ export async function discoverCargoWorkspaces(
       cargoError(
         `Cargo workspace member pattern matches no directories: ${pattern}`,
       );
-    queue.push(...matches.map((path) => resolve(root, path)));
+    // Like Cargo, skip matched entries that exist but are not directories,
+    // such as a macOS `.DS_Store` matched by `apps/*`. Directories, including
+    // aliases, and unreadable entries keep their validation below.
+    for (const match of matches) {
+      const path = resolve(root, match);
+      const entry = await stat(path).catch(() => undefined);
+      if (!entry || entry.isDirectory()) queue.push(path);
+    }
   }
   const seen = new Set<string>();
   const packages: WorkspacePackage[] = [];
