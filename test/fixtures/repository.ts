@@ -28,11 +28,12 @@ interface Outcome {
   logs: string;
 }
 
-// The release plan JSON embedded in a dry-run's notes, or {} without one.
+// The release plan JSON a dry run logs, or {} without one.
 export const planBlock = /```json\n([\s\S]*?)\n```/;
-export function planFrom(outcome: Pick<Outcome, 'result'>) {
-  const notes = outcome.result ? outcome.result.nextRelease.notes : '';
-  return JSON.parse(planBlock.exec(notes)?.[1] ?? '{}');
+export function planFrom(outcome: Pick<Outcome, 'result' | 'logs'>) {
+  return JSON.parse(
+    (outcome.result && planBlock.exec(outcome.logs)?.[1]) || '{}',
+  );
 }
 
 export const write = (root: string, files: Record<string, string>) => {

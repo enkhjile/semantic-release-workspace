@@ -317,7 +317,14 @@ export function planNotes(plan: ReleasePlan, publish = false): string {
     publish
       ? 'Package versions, manifest edits and dependency-first publication order are frozen for this batch.'
       : 'Planning only; manifests and registries are unchanged.',
-    '',
+  ].join('\n');
+}
+
+// The full plan is retained in the journal, not in release bodies, which have a
+// size limit; dry runs log it for inspection.
+export function planJson(plan: ReleasePlan): string {
+  return [
+    'Workspace version plan:',
     '```json',
     JSON.stringify(plan, null, 2),
     '```',

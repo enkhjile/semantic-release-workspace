@@ -275,6 +275,9 @@ core records its channel, allowing startup recovery even when core no longer
 calls `addChannel`. Promotion does not pack, upload or sign again.
 
 [Release notes](../src/release-notes.ts) use attributed commits and source dates.
+They list planned versions but not the plan itself: GitHub limits release bodies
+to 125,000 characters and the plan grows with the workspace. The journal is the
+plan's durable record, and promotion and retries read it, never a release body.
 [The optional root changelog](../src/changelogs.ts) groups released public and tag-only packages
 by identity/version and freezes exact before/after bytes in the journal and
 prepared commit. Retained root history survives batches that change different

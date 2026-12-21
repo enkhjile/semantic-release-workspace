@@ -101,10 +101,18 @@ export async function notesForRelease(
       ? [
           '### Dependencies',
           '',
-          ...pkg.dependencyUpdates.map(
-            (update) =>
-              `- ${update.dependency}: ${update.from ?? 'path'} → ${update.to} (published: ${update.publishedRange}).`,
-          ),
+          ...pkg.dependencyUpdates.map((update) => {
+            // The published range is written into this package's registry
+            // manifest, so it is shown only when both packages are published.
+            const target = planning.plan.packages.find(
+              (entry) => entry.id === update.dependency,
+            );
+            const published =
+              visibility(pkg) === null && target && visibility(target) === null
+                ? ` (published: ${update.publishedRange})`
+                : '';
+            return `- ${update.dependency}: ${update.from ?? 'path'} → ${update.to}${published}.`;
+          }),
         ].join('\n')
       : '';
     let channel: string | null = null;
