@@ -169,8 +169,17 @@ released by shared changes from before it existed. To give a glob to only some
 packages, use a `{ files, packages }` entry with
 [package ids](#tag-only-packages) such as `cargo:server`; an unknown id fails
 with `EWORKSPACECONFIG`. Shared entries add packages to a commit and never take
-a path from the package that owns it. Pass Conventional Commit analyzer options
-alongside them:
+a path from the package that owns it.
+
+Prefix a pattern with `!` to exclude paths: a path is shared when it matches one
+of the globs and none of the `!` patterns listed beside them, like
+[paths-filter](https://github.com/dorny/paths-filter)'s `some-with-excludes`, so
+one list can drive both CI filters and releases. Top-level `!` patterns narrow
+only the top-level globs; a `!` pattern in an entry's `files` narrows only that
+entry. A `!` pattern without a glob to narrow fails with `EWORKSPACECONFIG`.
+Globs use Node's [`path.matchesGlob`](https://nodejs.org/api/path.html#pathmatchesglobpath-pattern):
+`*` and `**` do not match names starting with a dot, so list paths such as
+`.cargo/**` explicitly. Pass Conventional Commit analyzer options alongside them:
 
 ```js
 export default {
@@ -182,6 +191,9 @@ export default {
       {
         sharedFiles: [
           'shared/**',
+          // Test helpers and docs under shared/ release nothing.
+          '!shared/test-support/**',
+          '!**/*.md',
           'build.config.js',
           // Only the deployed applications are built by the Dockerfile.
           { files: ['Dockerfile'], packages: ['cargo:server', 'cargo:worker'] },

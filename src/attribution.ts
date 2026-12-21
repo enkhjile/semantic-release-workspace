@@ -51,7 +51,10 @@ export async function attributeCommits(
       // Once every package shares the commit, no glob can add another.
       if (shared.size < packages.length)
         for (const entry of sharedFiles)
-          if (entry.patterns.some((pattern) => matchesGlob(path, pattern)))
+          if (
+            entry.patterns.some((pattern) => matchesGlob(path, pattern)) &&
+            !entry.excludes.some((pattern) => matchesGlob(path, pattern))
+          )
             for (const id of entry.packages) shared.add(id);
       const enclosing = deepestFirst.filter(
         (pkg) => pkg.path === '.' || path.startsWith(`${pkg.path}/`),

@@ -21,8 +21,10 @@ export interface WorkspaceInventory {
   packages: WorkspacePackage[];
 }
 
-// Shared globs and the package ids whose commits they join.
+// Shared globs and the package ids whose commits they join. A path matching
+// any exclude is not shared by this entry.
 export interface SharedFiles {
   patterns: string[];
+  excludes: string[];
   packages: Set<string>;
 }
