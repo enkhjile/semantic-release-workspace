@@ -284,6 +284,20 @@ test('declared members must contain a Cargo package manifest', async () => {
   });
 });
 
+test('member patterns skip matched files, as Cargo does', async () => {
+  const f = await fixture(
+    '[workspace]\nmembers = ["apps/*", "crates/*", "apps/notes.txt"]\n',
+  );
+  await f.crate('apps/api', 'api');
+  await f.file('apps/.DS_Store', 'Finder metadata');
+  await f.file('apps/notes.txt', 'not a crate');
+  await f.file('crates/.DS_Store', 'only a file here');
+  await symlink(join(f.root, 'apps/notes.txt'), join(f.root, 'apps/link'));
+  expect((await f.discover()).packages.map((pkg) => pkg.path)).toEqual([
+    'apps/api',
+  ]);
+});
+
 test('explicit member paths cannot escape the repository', async () => {
   const f = await fixture('[workspace]\nmembers = ["../outside"]\n');
   await expect(f.discover()).rejects.toMatchObject({ code: 'EWORKSPACEPATH' });
@@ -350,6 +364,7 @@ test.skipIf(spawnSync('cargo', ['--version']).status !== 0)(
     await f.crate('crates/forced', 'forced', 'publish = false');
     await f.crate('crates/literal', 'literal');
     await f.crate('internal/helper', 'helper', 'publish = []');
+    await f.file('crates/.DS_Store', 'Finder metadata');
     const before = await readFile(join(f.root, 'Cargo.toml'), 'utf8');
     const inventory = await f.discover();
     expect(await readdir(f.root)).not.toContain('Cargo.lock');

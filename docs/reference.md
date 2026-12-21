@@ -75,7 +75,8 @@ Unlike JavaScript, a Cargo root package is included at path `.`.
 
 `workspace.members` uses globs with `*`, `**`, `?`, and character classes,
 including hidden directories; braces and extended shell globs are disabled.
-`workspace.exclude` uses literal directories and excludes descendants. Explicit
+As in Cargo, matched entries that are files rather than directories, such as a
+macOS `.DS_Store`, are ignored. `workspace.exclude` uses literal directories and excludes descendants. Explicit
 member paths and their descendants take precedence over exclusions. All members
 are included regardless of `default-members`.
 
