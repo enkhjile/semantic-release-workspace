@@ -30,9 +30,45 @@ test('sharedFiles entries resolve their package ids', () => {
   ).toEqual([
     {
       patterns: ['Cargo.lock'],
+      excludes: [],
       packages: new Set(['cargo:server', 'cargo:lib']),
     },
-    { patterns: ['Dockerfile'], packages: new Set(['cargo:server']) },
+    {
+      patterns: ['Dockerfile'],
+      excludes: [],
+      packages: new Set(['cargo:server']),
+    },
+  ]);
+});
+
+test('sharedFiles ! patterns exclude within their own list or entry', () => {
+  expect(
+    sharedFileEntries(inventory, [
+      'crates/**',
+      '!crates/test-support/**',
+      'Cargo.lock',
+      '!./**/*.md',
+      {
+        files: ['Dockerfile', 'docker/**', '!docker/README.md'],
+        packages: ['cargo:server'],
+      },
+    ]),
+  ).toEqual([
+    {
+      patterns: ['crates/**'],
+      excludes: ['crates/test-support/**', '**/*.md'],
+      packages: new Set(['cargo:server', 'cargo:lib']),
+    },
+    {
+      patterns: ['Cargo.lock'],
+      excludes: ['crates/test-support/**', '**/*.md'],
+      packages: new Set(['cargo:server', 'cargo:lib']),
+    },
+    {
+      patterns: ['Dockerfile', 'docker/**'],
+      excludes: ['docker/README.md'],
+      packages: new Set(['cargo:server']),
+    },
   ]);
 });
 
@@ -56,6 +92,18 @@ test.each([
   [
     [{ files: ['Dockerfile'], packages: ['cargo:lib'], extra: true }],
     'sharedFiles must contain',
+  ],
+  [['!'], 'sharedFiles must contain'],
+  [['Cargo.lock', '!../escape'], 'sharedFiles must contain'],
+  [['Cargo.lock', '!!docs/**'], 'sharedFiles must contain'],
+  [['Cargo.lock', '!/docs/**'], 'sharedFiles must contain'],
+  [
+    ['!docs/**', { files: ['Dockerfile'], packages: ['cargo:lib'] }],
+    'sharedFiles ! patterns need a glob',
+  ],
+  [
+    [{ files: ['!docs/**'], packages: ['cargo:lib'] }],
+    'sharedFiles ! patterns need a glob',
   ],
 ])('sharedFiles %j is rejected', (value, message) => {
   expect(() => sharedFileEntries(inventory, value)).toThrow(

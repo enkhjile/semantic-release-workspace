@@ -168,3 +168,32 @@ test('a shared entry with packages counts only for those packages and keeps path
   ]);
   expect(only.get('npm:b')).toEqual([commit]);
 });
+
+test('shared ! patterns skip excluded files per list or entry and keep path owners', async () => {
+  const f = repo();
+  f.file('shared/test-support/helper.js', 'helper');
+  const support = f.change('fix: test helper');
+  f.file('shared/README.md', 'docs');
+  const docs = f.change('fix: shared docs');
+  f.file('shared/NOTES.md', 'more docs');
+  f.file('shared/lib.js', 'lib');
+  const mixed = f.change('fix: shared library');
+  f.file('packages/b/index.js', 'b');
+  const owned = f.change('fix: b');
+  const inventory = await discoverWorkspaces(f.cwd);
+  const owners = await attributeCommits(
+    { cwd: f.cwd, env: process.env },
+    inventory.packages,
+    [owned, mixed, docs, support],
+    sharedFileEntries(inventory, [
+      'shared/**',
+      '!shared/test-support/**',
+      '!**/*.md',
+      { files: ['packages/**', '!packages/b/**'], packages: ['npm:a'] },
+    ]),
+  );
+  // A file counts when it matches a glob and none of its ! patterns.
+  expect(owners.get('npm:a')).toEqual([mixed]);
+  // An exclusion narrows only shared matching, never the owning package.
+  expect(owners.get('npm:b')).toEqual([owned, mixed]);
+});
