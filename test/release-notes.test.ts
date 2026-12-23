@@ -277,41 +277,67 @@ test('changelog:true remains retryable when discovery finds no packages', () => 
   expect(repo.state().status).toBe('complete');
 });
 
+// An `app` crate with a versionless path dependency on `core`.
+function addCrates(
+  repo: ReturnType<typeof fixture>,
+  appPrivate: boolean,
+  corePrivate: boolean,
+) {
+  const crate = (name: string, isPrivate: boolean, extra = '') =>
+    `[package]\nname = "${name}"\nversion = "1.0.0"\nedition = "2024"\n${isPrivate ? 'publish = false\n' : ''}${extra}`;
+  const files: Record<string, string> = {
+    'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n',
+    'crates/core/Cargo.toml': crate('core', corePrivate),
+    'crates/core/src/lib.rs': 'pub fn value() -> u8 { 1 }\n',
+    'crates/app/Cargo.toml': crate(
+      'app',
+      appPrivate,
+      '\n[dependencies]\ncore = { path = "../core" }\n',
+    ),
+    'crates/app/src/lib.rs': 'pub fn value() -> u8 { core::value() }\n',
+  };
+  for (const [file, contents] of Object.entries(files)) {
+    mkdirSync(join(repo.cwd, file, '..'), { recursive: true });
+    writeFileSync(join(repo.cwd, file), contents);
+  }
+  repo.git(repo.cwd, 'add', '.');
+  repo.commit('chore: add crates');
+}
+
 test.each([
   ['public', 'public', {}, '', ' (published: 1.1.0)'],
   ['private', 'private', {}, ' (private)', ''],
   ['tag-only', 'private', { tagOnly: ['cargo:app'] }, ' (tag-only)', ''],
   ['private', 'public', {}, ' (private)', ''],
 ])(
-  'a versionless Cargo path dependency from a %s crate to a %s crate is listed as a path in the notes',
+  'a versionless Cargo path dependency from a %s crate to a %s crate is listed with its previous version in the notes',
   (_app, core, pluginConfig, label, published) => {
     const repo = fixture();
-    const crate = (name: string, isPrivate: boolean, extra = '') =>
-      `[package]\nname = "${name}"\nversion = "1.0.0"\nedition = "2024"\n${isPrivate ? 'publish = false\n' : ''}${extra}`;
-    const files: Record<string, string> = {
-      'Cargo.toml': '[workspace]\nmembers = ["crates/*"]\nresolver = "3"\n',
-      'crates/core/Cargo.toml': crate('core', core === 'private'),
-      'crates/core/src/lib.rs': 'pub fn value() -> u8 { 1 }\n',
-      'crates/app/Cargo.toml': crate(
-        'app',
-        label !== '',
-        '\n[dependencies]\ncore = { path = "../core" }\n',
-      ),
-      'crates/app/src/lib.rs': 'pub fn value() -> u8 { core::value() }\n',
-    };
-    for (const [file, contents] of Object.entries(files)) {
-      mkdirSync(join(repo.cwd, file, '..'), { recursive: true });
-      writeFileSync(join(repo.cwd, file), contents);
-    }
-    repo.git(repo.cwd, 'add', '.');
-    repo.commit('chore: add crates');
+    addCrates(repo, label !== '', core === 'private');
     change(repo, 'crates/core/src/lib.rs', 'feat: extend core');
     change(repo, 'crates/app/src/lib.rs', 'fix: adopt core');
     const text = notes(repo.run({ dryRun: true, pluginConfig }));
     expect(text).toContain(`## \`cargo:app@1.0.1\`${label}`);
     // Only a published crate's registry manifest carries the published range.
-    expect(text).toContain(`- cargo:core: path → 1.1.0${published}.`);
+    expect(text).toContain(`- cargo:core: 1.0.0 → 1.1.0${published}.`);
     if (!published) expect(text).not.toContain('(published');
     expect(text).not.toContain('unspecified');
   },
 );
+
+test('a versionless Cargo path dependency is listed from its last release, not the source manifest', () => {
+  const repo = fixture();
+  addCrates(repo, true, true);
+  const pluginConfig = { tagOnly: ['cargo:app'] };
+  change(repo, 'crates/core/src/lib.rs', 'feat: extend core');
+  change(repo, 'crates/app/src/lib.rs', 'fix: adopt core');
+  expect(notes(repo.run({ pluginConfig }))).toContain(
+    '- cargo:core: 1.0.0 → 1.1.0.',
+  );
+  // The source branch keeps version 1.0.0 in both manifests.
+  change(repo, 'crates/core/src/lib.rs', 'fix: correct core');
+  change(repo, 'crates/app/src/lib.rs', 'fix: adopt corrected core');
+  expect(notes(repo.run({ dryRun: true, pluginConfig }))).toContain(
+    '- cargo:core: 1.1.0 → 1.1.1.',
+  );
+});

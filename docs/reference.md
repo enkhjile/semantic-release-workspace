@@ -336,8 +336,9 @@ package, label private and tag-only packages, name actual npm destination tags, 
 source commit's date. Each package section starts with a heading such as
 ``## `cargo:core@1.1.0` (private)``; the code span keeps renderers from turning
 `name@version` into an email link. A dependency line gives the source
-requirement and the prepared one; a Cargo path dependency without a version
-shows `path` as its source, for example `- cargo:core: path → 1.1.0.` When both
+requirement and the prepared one. A Cargo path dependency without a version has
+no source requirement, so the line starts from the dependency's previous version,
+as in the version plan: `- cargo:core: 1.0.0 → 1.1.0.` When both
 packages are published, the line adds the requirement written into the published
 manifest, for example `- npm:lib: workspace:^ → workspace:^ (published: ^1.1.0).`
 Unchanged packages get no new entry. A collapsible list gives each planned

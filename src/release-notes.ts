@@ -111,7 +111,9 @@ export async function notesForRelease(
               visibility(pkg) === null && target && visibility(target) === null
                 ? ` (published: ${update.publishedRange})`
                 : '';
-            return `- ${update.dependency}: ${update.from ?? 'path'} → ${update.to}${published}.`;
+            // A versionless path dependency has no source requirement to show.
+            const from = update.from ?? target?.currentVersion ?? 'unreleased';
+            return `- ${update.dependency}: ${from} → ${update.to}${published}.`;
           }),
         ].join('\n')
       : '';
